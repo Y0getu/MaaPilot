@@ -20,6 +20,9 @@ def resolve_item(name_or_id: str) -> str:
     if key in _items():
         return key
     it = _items_by_name().get(key)
+    if it is None:                                       # 繁体名（繁中服）：转成简体再找
+        from maapilot.crew.hant import to_simplified
+        it = _items_by_name().get(to_simplified(key))
     if it is None:
         raise UnknownNameError(key)
     return it["itemId"]

@@ -416,8 +416,9 @@ def cmd_sanity(args):
 
 def cmd_op(args):
     """读一名干员的精英化、等级、技能等级（进干员页看，不点任何会花东西的按钮）。"""
-    from maapilot.flows._common import check_operator, rel, run_shortcut
+    from maapilot.flows._common import check_operator, operator_name, rel, run_shortcut
     info = check_operator(args.name)
+    args.name = operator_name(args.name)                 # 繁体名（繁中服）→ 简体名：界面识字也转成简体比
 
     def body(g, pr):
         from maapilot.crew import upgrade as up

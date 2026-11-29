@@ -11,10 +11,11 @@ from __future__ import annotations
 from maapilot import paths
 from maapilot.cliutil import BAD_REQUEST, ENVIRONMENT, FAILED, CliError
 from maapilot.crew.maacore import MIN_CORE as PROGRESS_MIN_CORE
-from maapilot.flows._common import check_operator, depot_names, rel, run_shortcut
+from maapilot.flows._common import check_operator, depot_names, operator_name, rel, run_shortcut
 
 
 def upgrade(name: str, elite: int | None, level: int | None, skill: int | None) -> dict:
+    name = operator_name(name)                           # 繁体名（繁中服）→ 简体名
     if elite is None and level is None and skill is None:
         raise CliError("bad_arguments", "至少给 --elite / --level / --skill 之一", exit=BAD_REQUEST)
     info = check_operator(name)
@@ -95,6 +96,7 @@ _MASTERY_FAIL = {
 
 
 def mastery(name: str, skill: int, rank: int) -> dict:
+    name = operator_name(name)                           # 繁体名（繁中服）→ 简体名
     if not (1 <= skill <= 3):
         raise CliError("bad_arguments", "--skill 是第几个技能（1–3）", exit=BAD_REQUEST)
     if not (1 <= rank <= 3):
@@ -151,6 +153,7 @@ def _enum(v, names: tuple) -> str:
 
 def progress_plan(name: str, elite: int | None, skill_level: int | None, mastery: list[str] | None) -> tuple[dict, list[str]]:
     """参数 → (给 MaaCore 的一条 plan, 按 MaaCore 执行顺序的步骤名)。写错 → 退出码 2。"""
+    name = operator_name(name)                           # 繁体名（繁中服）→ 简体名
     info = check_operator(name)
     plan: dict = {"name": name}
     steps: list[str] = []
@@ -238,6 +241,7 @@ def _elite_now(name: str) -> int | None:
 
 def progress(name: str, elite: int | None, skill_level: int | None, mastery: list[str] | None,
              allow_catalyst: bool) -> dict:
+    name = operator_name(name)                           # 繁体名（繁中服）→ 简体名
     from maapilot.crew import maacore
     from maapilot.tools import common
     plan, steps = progress_plan(name, elite, skill_level, mastery)

@@ -36,13 +36,29 @@ def game_data_error(e: Exception) -> CliError:
                     exit=ENVIRONMENT)
 
 
+def operator_name(name: str) -> str:
+    """用户给的干员名 → 游戏数据里的名字：认得就原样；认不得而转成简体认得（繁中服的「銀灰」）→ 简体名。
+    都认不得原样返回（由 check_operator 报错）。"""
+    from maapilot.crew import hant
+    from maapilot.knowledge import gamedata
+    try:
+        ops = gamedata.operators()
+    except (OSError, ValueError):
+        return name
+    if name in ops:
+        return name
+    simp = hant.to_simplified(name)
+    return simp if simp in ops else name
+
+
 def check_operator(name: str) -> dict:
-    """干员名 → 游戏数据条目；认不出 → 退出码 2 unknown_name。"""
+    """干员名 → 游戏数据条目；认不出 → 退出码 2 unknown_name。繁体名也认（operator_name）。"""
     from maapilot.knowledge import gamedata
     try:
         ops = gamedata.operators()
     except (OSError, ValueError) as e:
         raise game_data_error(e) from None
+    name = operator_name(name)
     if name not in ops:
         near = [n for n in ops if name and (name in n or n in name)][:5]
         raise CliError("unknown_name", f"认不出干员「{name}」", hint="用游戏里的中文全名", exit=BAD_REQUEST,

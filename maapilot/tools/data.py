@@ -46,8 +46,11 @@ def resolve_item_or_fail(name: str) -> str:
 def resolve_op_or_fail(name: str) -> dict:
     """干员中文名 → operators() 里的条目（加上 name）。"""
     require_tables()
+    from maapilot.crew import hant
     from maapilot.knowledge.gamedata import operators
     ops = operators()
+    if name not in ops and hant.to_simplified(name) in ops:   # 繁体名（繁中服）
+        name = hant.to_simplified(name)
     if name not in ops:
         raise CliError("unknown_name", f"认不出干员「{name}」", exit=BAD_REQUEST,
                        data={"suggestions": _suggest(name, ops)})

@@ -30,6 +30,7 @@ from maa.toolkit import Toolkit
 
 from maapilot import paths
 from maapilot.crew import device
+from maapilot.crew.hant import to_simplified as hant_to_simplified
 from maapilot.crew.device import Connection
 from maapilot.crew.screen import (ASPECT_TOLERANCE, FULL_ROI, REF_H, REF_W, SHOT_QUALITY, SHOT_SUFFIX,  # noqa: F401  (re-export)
                                   check_aspect, png_size, save_shot)
@@ -167,16 +168,32 @@ class Game:
         if self.tasker is None:
             raise RuntimeError("Game(ocr=False) 没有加载 OCR 资源")
         img = img if img is not None else self.screencap()
-        detail = self.tasker.post_recognition(JRecognitionType.OCR, JOCR(roi=roi, expected=list(expected)), img).wait().get()
+        hant = self._hant()
+        # 繁中服：MaaFramework 的 expected 按原文过滤，简体的 expected 会把繁体字的结果滤掉；转成简体后再自己过滤
+        detail = self.tasker.post_recognition(JRecognitionType.OCR,
+                                              JOCR(roi=roi, expected=[] if hant else list(expected)), img).wait().get()
         hits: list[OcrHit] = []
         for node in detail.nodes:
             reco = node.recognition
             if reco is None:
                 continue
             for r in reco.all_results:
-                hits.append(OcrHit(text=str(r.text), box=tuple(r.box), score=float(getattr(r, "score", 0.0))))
+                text = str(r.text)
+                hits.append(OcrHit(text=hant_to_simplified(text) if hant else text, box=tuple(r.box),
+                                   score=float(getattr(r, "score", 0.0))))
+        if hant and expected:
+            rxs = [re.compile(e) for e in expected]
+            hits = [h for h in hits if any(rx.search(h.text) for rx in rxs)]
         self._recent_ocr().append({"roi": list(roi), "hits": [_hit_json(h) for h in hits]})
         return hits
+
+    def _hant(self) -> bool:
+        """界面是繁体字（繁中服）→ 识字结果转成简体再比（代码里写的字、游戏数据都是简体）。每个 Game 只看一次配置。"""
+        v = self.__dict__.get("_hant_on")
+        if v is None:
+            from maapilot.crew import hant
+            v = self.__dict__["_hant_on"] = hant.active()
+        return v
 
     def find(self, pattern: str, roi=FULL_ROI, img=None) -> OcrHit | None:
         rx = re.compile(pattern)
