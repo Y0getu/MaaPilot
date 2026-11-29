@@ -104,6 +104,41 @@ def test_adb_not_found_leaves_profile_alone(_tmp_private, monkeypatch):
     assert prof.read_bytes() == (maa.paths.TEMPLATES / "maa-config" / "profiles" / "default.toml").read_bytes()
 
 
+def _global_resource(profile: Path):
+    import tomllib
+    return tomllib.loads(profile.read_text(encoding="utf-8")).get("resource", {}).get("global_resource")
+
+
+def test_txwy_writes_global_resource_and_official_removes_it(_tmp_private):
+    _cfg(_tmp_private, "no-such-adb-xyz")
+    with open(_tmp_private / "config.yaml", "a", encoding="utf-8") as f:
+        f.write("server: txwy\n")
+    maa.install_config()
+    prof = maa.config_dir() / "profiles" / "default.toml"
+    assert _global_resource(prof) == "txwy"
+    assert "user_resource = false" in prof.read_text(encoding="utf-8")    # 同一节的别的键不动
+    assert maa.sync_global_resource() is False                          # 已经对上了：不再写
+    # 换回官服：这一行删掉，profile 回到模板原样
+    _cfg(_tmp_private, "no-such-adb-xyz")
+    assert maa.sync_global_resource() is True
+    assert _global_resource(prof) is None
+    assert prof.read_bytes() == (maa.paths.TEMPLATES / "maa-config" / "profiles" / "default.toml").read_bytes()
+
+
+def test_global_resource_keeps_crlf_and_drops_bom(_tmp_private):
+    _cfg(_tmp_private, "no-such-adb-xyz")
+    with open(_tmp_private / "config.yaml", "a", encoding="utf-8") as f:
+        f.write("server: txwy\n")
+    maa.install_config()
+    prof = maa.config_dir() / "profiles" / "default.toml"
+    prof.write_bytes(b"\xef\xbb\xbf[connection]\r\nconfig = \"General\"\r\n\r\n[resource]\r\nuser_resource = false\r\n")
+    assert maa.sync_global_resource() is True
+    raw = prof.read_bytes()
+    assert not raw.startswith(b"\xef\xbb\xbf")
+    assert raw.count(b"\r\n") == raw.count(b"\n")                        # 原来是 CRLF，写回还是 CRLF
+    assert b'[resource]\r\nglobal_resource = "txwy"\r\nuser_resource = false\r\n' in raw
+
+
 def test_copilot_file_uri_roundtrip(tmp_path):
     job = tmp_path / "作业 1.json"
     job.write_text("{}", encoding="utf-8")

@@ -158,6 +158,7 @@ def install_config(force: bool = False) -> list[str]:
     (config_dir() / "tasks").mkdir(parents=True, exist_ok=True)
     ensure_auto_update()
     sync_adb_path()
+    sync_global_resource()
     return done
 
 
@@ -199,26 +200,64 @@ def _resolved_adb() -> str | None:
 def sync_adb_path() -> bool:
     """把 profiles/default.toml 的 `[connection] adb_path` 写成 maapilot 用的 adb，免得 maa-cli 另起一个 adb server
     跟 maapilot 的抢（Windows 上模拟器自带的 adb 和 PATH 上的版本不同时会互相杀掉）。改了返回 True。"""
-    prof = config_dir() / "profiles" / "default.toml"
     adb = _resolved_adb()
-    if adb is None or not prof.exists():
+    if adb is None:
         return False
-    text = prof.read_text(encoding="utf-8")
-    line = f"adb_path = {_toml_value(adb)}"
-    lines = text.splitlines()
-    sec = next((i for i, l in enumerate(lines) if l.strip() == "[connection]"), None)
+    return _set_profile_key("connection", "adb_path", adb)
+
+
+# 非国服的服务器在 MAA 资源里的目录名（resource/global/<名字>）：maa-cli 的 `[resource] global_resource` 写它，
+# MAA 才会在国服资源上再叠一层那个服的模板图、识字规则。国服（官服、B 服）不用，写了反而错。
+GLOBAL_RESOURCE = {"txwy": "txwy", "YoStarEN": "YoStarEN", "YoStarJP": "YoStarJP", "YoStarKR": "YoStarKR"}
+
+
+def _global_resource() -> str | None | bool:
+    """config.yaml 的 server 对应的 global_resource；国服 → None；配置读不了 → False（不动 profile）。"""
+    try:
+        from maapilot import config
+        srv = config.server(config.load())
+    except Exception:                                    # noqa: BLE001 - 配置读不了：不动 profile
+        return False
+    return GLOBAL_RESOURCE.get(srv)
+
+
+def sync_global_resource() -> bool:
+    """把 profiles/default.toml 的 `[resource] global_resource` 对上 config.yaml 的 server（繁中服 → "txwy"，
+    国服 → 删掉这一行）。不写的话 MAA 只载国服资源，繁中服的仓库、干员这些界面都认不出。改了返回 True。"""
+    res = _global_resource()
+    if res is False:
+        return False
+    return _set_profile_key("resource", "global_resource", res)
+
+
+def _set_profile_key(section: str, key: str, value) -> bool:
+    """profiles/default.toml 的 `[section] key` 写成 value（None → 删掉这一行）；其余内容、换行符原样不动。改了返回 True。"""
+    prof = config_dir() / "profiles" / "default.toml"
+    if not prof.exists():
+        return False
+    lines = fs.read_text_utf8(prof).splitlines()
+    line = None if value is None else f"{key} = {_toml_value(value)}"
+    head = f"[{section}]"
+    sec = next((i for i, l in enumerate(lines) if l.strip() == head), None)
     if sec is None:
-        lines += ["", "[connection]", line]
+        if line is None:
+            return False
+        lines += ["", head, line]
     else:
         end = next((i for i in range(sec + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
-        old = next((i for i in range(sec + 1, end) if re.match(r"\s*adb_path\s*=", lines[i])), None)
+        old = next((i for i in range(sec + 1, end) if re.match(rf"\s*{re.escape(key)}\s*=", lines[i])), None)
         if old is not None:
-            if lines[old].strip() == line:
+            if line is None:
+                del lines[old]
+            elif lines[old].strip() == line:
                 return False
-            lines[old] = line
+            else:
+                lines[old] = line
+        elif line is None:
+            return False
         else:
             lines.insert(sec + 1, line)
-    prof.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    fs.atomic_write_text(prof, "\n".join(lines) + "\n", newline=fs.newline_of(prof))
     return True
 
 

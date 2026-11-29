@@ -23,13 +23,13 @@ def _config(tmp_path, server) -> None:
     (tmp_path / "config.yaml").write_text("emulator:\n  address: emu:1\n" + line, encoding="utf-8")
 
 
-@pytest.mark.parametrize("server", ["Official", "Bilibili", None])
+@pytest.mark.parametrize("server", ["Official", "Bilibili", "txwy", None])
 def test_supported_servers_load(tmp_path, server):
     _config(tmp_path, server)
     assert config.load(tmp_path / "config.yaml")["server"] == (server or "Official")
 
 
-@pytest.mark.parametrize("server,says", [("YoStarEN", "只支持国服"), ("txwy", "只支持国服"), ("official", "认不出"),
+@pytest.mark.parametrize("server,says", [("YoStarEN", "只支持国服"), ("official", "认不出"),
                                          ("bilibili", "认不出"), ("CN", "认不出")])
 def test_other_servers_are_refused_when_the_config_is_read(tmp_path, server, says):
     _config(tmp_path, server)
