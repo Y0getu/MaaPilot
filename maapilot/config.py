@@ -81,7 +81,7 @@ def connection():
 
 # 支持的服务器：国服两个渠道（同一个游戏内容，账号和安装包不同）。别的服（PACKAGES 里其余的）只认得出来、不支持：
 # 公告日程、商店兑换、作业、游戏数据表都按国服做的，写进配置就拒绝，不让它半能用。
-SUPPORTED_SERVERS = ("Official", "Bilibili")
+SUPPORTED_SERVERS = ("Official", "Bilibili", "txwy")
 SERVER_NAMES = {"Official": "官服", "Bilibili": "B 服", "YoStarEN": "国际服（英语）", "YoStarJP": "日服", "YoStarKR": "韩服",
                 "txwy": "繁中服"}
 
