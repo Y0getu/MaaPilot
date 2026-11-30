@@ -6,6 +6,7 @@ import pytest
 from maapilot.crew import core, hant
 from maapilot.flows import _common
 from maapilot.knowledge import items
+from tests import resources
 
 
 def test_table_is_well_formed():
@@ -108,6 +109,22 @@ def test_unknown_operator_still_refused(monkeypatch):
     with pytest.raises(CliError) as e:
         _common.check_operator("不存在的人")
     assert e.value.code == "unknown_name"
+
+
+@resources.needs_data("character_table", "item_table")
+def test_calc_need_accepts_traditional_operator_name():
+    from maapilot.tools import calc
+    d = calc.need("干员 杜賓 → 技能 2级", "技能 1级", ignore_goals=True)    # 繁体名：以前炸 UnknownNameError
+    assert {i["name"]: i["count"] for i in d["need"]["items"]} == {"技巧概要·卷1": 2}
+    assert d == {**calc.need("干员 杜宾 → 技能 2级", "技能 1级", ignore_goals=True), "object": d["object"]}
+
+
+@resources.needs_data("item_table")
+def test_fight_drops_use_simplified_names():
+    from maapilot.tools import maa_cmd
+    out = maa_cmd._drops({"龍門幣": 144, "基礎作戰記錄": 3, "固源岩": 3, "不知道的東西": 1})
+    assert out == [{"id": "4001", "name": "龙门币", "count": 144}, {"id": "2001", "name": "基础作战记录", "count": 3},
+                   {"id": "30012", "name": "固源岩", "count": 3}, {"id": None, "name": "不知道的東西", "count": 1}]
 
 
 def test_item_accepts_traditional(monkeypatch):

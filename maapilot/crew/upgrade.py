@@ -44,8 +44,11 @@ PANEL_TRIES = 3
 
 
 def _max_candidates(t: str) -> list[int]:
-    """The small "/70" under the LV dial: the slash may be dropped, and 7 sometimes OCRs as Z ("/ZO")."""
+    """The small "/70" under the LV dial: the slash may be dropped, read as a 1 ("/60" -> "160", seen on the txwy
+    server), and 7 sometimes OCRs as Z ("/ZO")."""
     t = t.lstrip("/").replace("o", "0").replace("I", "1").replace("l", "1")
+    if len(t) == 3 and t[0] == "1":                     # no phase cap has three digits (max 90): the 1 was the slash
+        t = t[1:]
     out = []
     for z in ("7", "2"):
         c = t.replace("Z", z)

@@ -156,15 +156,17 @@ def build_params(task: str, opts: dict, cfg: dict) -> tuple[str, dict, dict]:
 
 
 def _drops(names: dict) -> list[dict]:
+    """MAA 日志里的掉落 {名字: 数量} → [{id, name, count}]。名字用游戏数据里的（繁中服的日志写繁体字：「龍門幣」→「龙门币」）；
+    认不出的原样留着。"""
+    from maapilot.knowledge.items import display_name, resolve_item
     out = []
     for name, n in names.items():
         iid = None
         try:
-            from maapilot.knowledge.items import resolve_item
             iid = resolve_item(name)
         except Exception:
             pass
-        out.append({"id": iid, "name": name, "count": n})
+        out.append({"id": iid, "name": display_name(iid) if iid else name, "count": n})
     return out
 
 
