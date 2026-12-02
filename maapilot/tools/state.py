@@ -131,7 +131,8 @@ def parse_sanity(hits) -> tuple[int, int] | None:
         x, y = h.box[0], h.box[1]
         # 当前值：在"理智/上限"上方、横向挨着的纯数字里，字最大的那个
         cands = [(c.box[3], n, c.text) for c in hits if (n := _number(c.text)) is not None and n <= 999
-                 and c.box[1] + c.box[3] <= y + 5 and y - c.box[1] < 160 and abs(c.box[0] - x) < 120]
+                 and c.box[1] + c.box[3] // 2 < y and y - c.box[1] < 160 and abs(c.box[0] - x) < 120]
+        # ↑ 按框的中线比：繁中服的金色图标和数字认成一个框（高 117），框底正好压在"理智/上限"那一行上（差一两个像素就不算）
         if cands:
             _, n, text = max(cands)
             # 前面去掉的杂字符像"1"（112 读成"{2"）：真数多半更大，宁可读不到，不报一个偏小的数
@@ -151,6 +152,25 @@ SANITY_DARK_BG = 128                       # 这一块的中位亮度低于它�
 ONE_RATIO = 0.45
 
 
+def _drop_edge_blobs(mask):
+    """去掉和这一块上、下、右边缘连着的像素：繁中服（12-02 真机）的面板比别的主题偏左上，ROI 边上露出一圈白底，
+    整块连成一片就切不出字。数字在中间、碰不到这三条边。左边缘不算：那是"+"号圆钮，按列切时另有处理。"""
+    import numpy as np
+    seed = np.zeros_like(mask)
+    seed[0, :], seed[-1, :], seed[:, -1] = mask[0, :], mask[-1, :], mask[:, -1]
+    reach = seed
+    while True:                                          # 在 mask 里从边缘往里长（4 邻接），长不动就停
+        grow = reach.copy()
+        grow[1:, :] |= reach[:-1, :]
+        grow[:-1, :] |= reach[1:, :]
+        grow[:, 1:] |= reach[:, :-1]
+        grow[:, :-1] |= reach[:, 1:]
+        grow &= mask
+        if (grow == reach).all():
+            return mask & ~reach
+        reach = grow
+
+
 def sanity_glyphs(img) -> tuple[object, list[bool]] | None:
     """首页截图（BGR 数组）→ (只剩理智数字的白底黑字整张图, 从左到右每个字是不是"1")；这一块没有像数字的东西 → None。"""
     import numpy as np
@@ -162,6 +182,7 @@ def sanity_glyphs(img) -> tuple[object, list[bool]] | None:
         glyph = roi.min(axis=2) > SANITY_LIGHT
     else:
         glyph = roi.max(axis=2) < SANITY_DARK
+    glyph = _drop_edge_blobs(glyph)
     rows = np.flatnonzero(glyph.any(axis=1))
     if rows.size == 0:
         return None

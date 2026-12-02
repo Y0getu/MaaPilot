@@ -125,6 +125,21 @@ def test_fight_drops_use_simplified_names():
     out = maa_cmd._drops({"龍門幣": 144, "基礎作戰記錄": 3, "固源岩": 3, "不知道的東西": 1})
     assert out == [{"id": "4001", "name": "龙门币", "count": 144}, {"id": "2001", "name": "基础作战记录", "count": 3},
                    {"id": "30012", "name": "固源岩", "count": 3}, {"id": None, "name": "不知道的東西", "count": 1}]
+    # 12-02 真机 PR-C-2：繁中服叫「晶片」，国服叫「芯片」
+    assert maa_cmd._drops({"先鋒晶片組": 1}) == [{"id": "3212", "name": "先锋芯片组", "count": 1}]
+
+
+@resources.needs_data("item_table")
+def test_no_cn_item_uses_a_txwy_term():
+    """TERMS 换掉的词国服的物品名里不能有（不然会把真的国服名字换坏）。"""
+    from maapilot.knowledge.gamedata import _items_by_name
+    assert not [n for n in _items_by_name() for tw in hant.TERMS if tw in n]
+
+
+def test_terms_applied_after_chars():
+    assert hant.to_simplified("先鋒晶片組") == "先锋芯片组"
+    assert hant.to_simplified("狙擊雙晶片") == "狙击双芯片"
+    assert hant.to_simplified("晶片助劑") == "芯片助剂"
 
 
 def test_item_accepts_traditional(monkeypatch):

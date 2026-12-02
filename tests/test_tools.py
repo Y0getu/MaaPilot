@@ -534,6 +534,24 @@ def test_sanity_parse():
     # 字一样高时取数大的（不按字符串比："9" > "22"）
     assert parse_sanity([_Hit("9", (767, 138, 40, 75)), _Hit("22", (800, 138, 80, 75)),
                          _Hit("理智/2IO", (783, 233, 95, 29))]) == (22, 210)
+    # 繁中服（12-02 真机）：金色图标和数字认成一个高框，框底和"理智/上限"那行差 0–1 像素；按中线比还是算在上面
+    for y_label in (228, 227):
+        assert parse_sanity([_Hit("-136", (704, 116, 198, 117)), _Hit("理智/210", (775, y_label, 109, 35))]) == (136, 210)
+    # 数字在标签下面的不算
+    assert parse_sanity([_Hit("99", (780, 270, 60, 40)), _Hit("理智/210", (775, 228, 109, 35))]) is None
+
+
+def test_sanity_edge_blobs_dropped():
+    import numpy as np
+    from maapilot.tools.state import _drop_edge_blobs
+    m = np.zeros((10, 12), bool)
+    m[0, :] = True                       # 上边缘的白条
+    m[:, -1] = True                      # 右边缘的白条
+    m[3:7, 3] = True                     # 中间的一个字（不碰边）
+    m[4:6, 0] = True                     # 左边缘的（"+"号圆钮）：留着
+    out = _drop_edge_blobs(m)
+    assert not out[0, :].any() and not out[:, -1].any()
+    assert out[3:7, 3].all() and out[4:6, 0].all()
 
 
 def test_sanity_merge_ones():

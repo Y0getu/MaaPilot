@@ -13,6 +13,11 @@ TABLE_FILE = Path(__file__).with_name("hant_t2s.txt")
 SERVERS = frozenset({"txwy"})          # 界面是繁体字的服
 
 
+# 繁中服的译名和国服不只是字形不同的词（逐字转完再换）。12-02 真机：掉落「先鋒晶片組」= 国服「先锋芯片组」。
+# 国服的游戏数据里没有带「晶片」的物品，换掉不会认错别的。
+TERMS = {"晶片": "芯片"}
+
+
 @lru_cache(maxsize=1)
 def _table() -> dict[int, str]:
     trad, simp = TABLE_FILE.read_text(encoding="utf-8").splitlines()[:2]
@@ -22,8 +27,11 @@ def _table() -> dict[int, str]:
 
 
 def to_simplified(text: str) -> str:
-    """繁体字换成简体字；本来就是简体、或不是汉字的原样不动。"""
-    return text.translate(_table())
+    """繁体字换成简体字，再把繁中服的译名换成国服的（TERMS）；本来就是简体、或不是汉字的原样不动。"""
+    out = text.translate(_table())
+    for tw, cn in TERMS.items():
+        out = out.replace(tw, cn)
+    return out
 
 
 def active(cfg: dict | None = None) -> bool:

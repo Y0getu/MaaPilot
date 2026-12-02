@@ -62,6 +62,14 @@ def test_home_sanity_dark(game, value):
     assert state.home_sanity(g, img, g.ocr(state.HOME_ROI, img)) == (value, 210)
 
 
+# 繁中服（txwy，12-02 真机）的深色面板：数字框比别的主题偏左上，ROI 的上、下、右边缘露出白底，整块切不出字（读不到）
+def test_home_sanity_txwy(game):
+    from maapilot.tools import state
+    g = show(game, "home_txwy_136")
+    img = g.screencap()
+    assert state.home_sanity(g, img, g.ocr(state.HOME_ROI, img)) == (136, 210)
+
+
 @pytest.mark.parametrize("value, top", [
     (130, {"lmd": 9621162, "orundum": 19866, "originite": 26}),
     (110, {"lmd": 9397902, "orundum": 19066, "originite": 16}),       # v6 模型把"16+"的"+"号圆钮读成 0（160）
