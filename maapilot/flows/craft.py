@@ -24,6 +24,32 @@ def _offer(item_id: str):
     return None
 
 
+def monthly_path():
+    from maapilot import paths
+    return paths.STATE / "monthly_buys.json"
+
+
+def month_key() -> str:
+    from maapilot.flows import daily
+    from maapilot.knowledge import calendar
+    return calendar.period_start("month", daily.now()).date().isoformat()
+
+
+def bought_this_month(name: str) -> int:
+    """本月（1 日 04:00 换期，同商店限购）在采购中心换了多少 name（state/monthly_buys.json）。"""
+    from maapilot.tools import common
+    rec = (common.read_json(monthly_path()) or {}).get(name) or {}
+    return int(rec.get("bought") or 0) if rec.get("month") == month_key() else 0
+
+
+def note_monthly(name: str, count: int) -> None:
+    """按月限购的商品换成了：记进 state/monthly_buys.json（每月兑换 daily.monthly_buys 按它算还差多少）。"""
+    from maapilot.tools import common
+    st = common.read_json(monthly_path()) or {}
+    st[name] = {"month": month_key(), "bought": bought_this_month(name) + count, "at": common.iso()}
+    common.write_json(monthly_path(), st)
+
+
 def craft(item: str, count: int) -> dict:
     from maapilot.knowledge import recipes
     from maapilot.knowledge.gamedata import UnknownNameError
@@ -59,10 +85,13 @@ def craft(item: str, count: int) -> dict:
             from maapilot.crew import shop
             pr.stage = f"{offer.shop} {offer.tab}"
             try:
-                res = shop.buy(name, count, shop=offer.shop, tab=offer.tab, unit_price=offer.price)
+                res = shop.buy(name, count, shop=offer.shop, tab=offer.tab, unit_price=offer.price,
+                               currency=offer.currency)
             except shop.ShopAborted as e:
                 raise CliError("not_bought", f"没买：{e}", hint="什么都没花；看看余额够不够、商品还在不在",
                                exit=FAILED, data={"item": name, "count": count, "balance": e.balance}) from None
+            if offer.period == "month":
+                note_monthly(name, count)
             return {"item": name, "count": count, "station": "SHOP", "currency": display_name(offer.currency),
                     "unit_price": offer.price, "balance_before": res.get("before"), "balance_after": res.get("after")}
         return run_shortcut("craft", args, "craft_error", body, needs_game=False)

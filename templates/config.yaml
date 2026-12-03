@@ -52,3 +52,5 @@ daily:
   # 每个游戏日（04:00 换日）重读一次干员练度（MAA 干员识别 → private/state/box.json），在刷理智之前；最长几分钟
   read_box: true
   box_timeout_min: 15
+  # 每月在采购中心换的东西（1 日 04:00 换期，商品见 maapilot/knowledge/shops/<服务器>.yaml）；例：- {item: 模组数据块, count: 4}
+  monthly_buys: []

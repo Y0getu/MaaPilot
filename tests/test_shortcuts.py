@@ -218,7 +218,7 @@ def test_craft_shop_aborted(capsys, monkeypatch):
     monkeypatch.setattr(craft_flow, "_offer", lambda iid: Offer(item="32001", shop="凭证交易所", tab="采购凭证区",
                                                                 currency="4006", price=90))
 
-    def buy(name, count, *, shop, tab, unit_price):
+    def buy(name, count, *, shop, tab, unit_price, currency):
         raise shop_mod.ShopAborted("余额 50 不够 90", balance=50)
     shop_mod = shop
     monkeypatch.setattr(shop, "buy", buy)
@@ -324,3 +324,14 @@ def test_read_detail_without_module_panel_keeps_masteries():
     det = opdetail.read_detail(g, "凛御银灰", 2, 3, [{"uniEquipId": "u", "uniEquipName": "m", "typeName2": "X"}])
     assert det["modules"] is None and det["module_error"] == "no module panel"
     assert det["mastery"] == {1: None, 2: None, 3: None} and g.taps == []
+
+
+def test_txwy_shop_offers():
+    """台服：芯片助剂（采购凭证 90，不限）、模组数据块（高级凭证 20，每月 4 个）。12-04 真机。"""
+    from maapilot.crew import shop as shop_mod
+    from maapilot.knowledge import shops
+    o = shops.offers("txwy")
+    assert o["32001"].price == 90 and o["32001"].limit is None
+    m = o["mod_unlock_token"]
+    assert (m.tab, m.currency, m.price, m.limit, m.period) == ("高级凭证区", "4004", 20, 4, "month")
+    assert {x.currency for x in o.values()} <= set(shop_mod.BALANCE_ROIS)

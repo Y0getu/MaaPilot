@@ -673,7 +673,7 @@ MAA 一般在活动开始后一两天的资源热更新里加上这期），能�
 | `op upgrade <干员> [--elite E] [--level L] [--skill N]` | 升级 / 精英化 / 升技能（通用技能等级 1–7）到指定练度（`maapilot/crew/upgrade.py`）。只给一部分时，没给的按现在的练度：只给 `--level` 就在当前精英阶段内升；只给 `--elite` 就升到那一阶的 1 级 |
 | `op mastery <干员> --skill K --rank M` | 在训练室开始技能 K 的下一级专精，不超过专 M（一次开一级；缺的 T3 以上材料先合成，要用 `state depot` 快照；`maapilot/crew/mastery.py`） |
 | `op progress <干员> [--elite E] [--skill-level N] [--mastery K:M …] [--allow-catalyst]` | 交给 MAA 本体的干员培养（MaaCore 的 OperProgress，见下）：精英化到精 E（1–2）、技能升到 N 级（2–7）、技能 K 专到 M（`--mastery` 可写多次）。不管等级、模组 |
-| `craft <物品> [--count N]` | 精英材料走加工站（`maapilot/crew/craft.py`，只合这一样：中间材料先各自 `craft`，顺序看 `calc craft`；一条命令合完：每批合驻站干员心情撑得住的份数，心情用完就在加工页面点干员卡换一个心情满的（有加工站技能的优先，不碰在别的设施上班的）接着合，换上的人在 `swapped`；换人页第一屏没人心情够时剩下的超负荷合完、`overload: true`）；双芯片走制造站（`manufacture.py`，造完改回原产物）；商店兑换的（芯片助剂，花采购凭证）走采购中心（`shop.py`，确认框上核对总价，对不上不买） |
+| `craft <物品> [--count N]` | 精英材料走加工站（`maapilot/crew/craft.py`，只合这一样：中间材料先各自 `craft`，顺序看 `calc craft`；一条命令合完：每批合驻站干员心情撑得住的份数，心情用完就在加工页面点干员卡换一个心情满的（有加工站技能的优先，不碰在别的设施上班的）接着合，换上的人在 `swapped`；换人页第一屏没人心情够时剩下的超负荷合完、`overload: true`）；双芯片走制造站（`manufacture.py`，造完改回原产物）；商店兑换的（芯片助剂，花采购凭证；台服还有模组数据块，花高级凭证）走采购中心（`shop.py`，确认框上核对总价，对不上不买） |
 
 `op progress` 不经 maa-cli（它还不认这个任务类型），在子进程里直接加载 MaaCore（`maapilot/crew/maacore.py`、
 `maacore_runner.py`；本体和 maa-cli 共用一份，低于 v6.19.0 才用单独装的；资源先用本体自带的，再叠加 maa-cli 热更新的），回调全文记在 `data.log`（`private/log/maa/<时间>-op-progress.log`）。
@@ -808,6 +808,8 @@ v0.2.0 起只有一种做法：**agent 在场**（用户开着的会话里）。
    掉线 / 维护（`offline`）也照样交给 agent（重新登录、等维护由 agent 判断）。只有被占用（`busy`）不交。
 5. 识别干员练度（`box`；接了森空岛先 `state skland`，没成记一条告警、不算失败，再用 `maapilot state box`（继承锁））：`daily.read_box`（默认 `true`）开着、`private/state/box.json` 的 `at` 不在当前游戏日（04:00 换日）里时才跑，
    读过了就记一行 `skipped`。最长 `daily.box_timeout_min` 分钟（默认 15）。失败同第 4 步（交给 agent）；失败不改 `box.json`。放在刷理智、目标部分之前，让它们看到今天的练度。
+   接着（不带 `--only` 时）做每月兑换：`daily.monthly_buys: [{item, count}]` 里的东西本月（1 日 04:00 换期）还没换够就 `maapilot craft <物品> --count <还差>`
+   （商品、价格、货币见 `maapilot/knowledge/shops/<服务器>.yaml`），本月换了多少记在 `private/state/monthly_buys.json`，结果在 `data.monthly_buys`；没换成只记一条告警。
 6. 刷理智（`farm`）：有进行中的目标 → 交回 agent（`data.goals_pending: true`），`award` 也不跑（`data.award_pending: true`，领奖励要在刷理智之后）：
    agent 按目标优先级做目标部分，自己 `maa award`、`guard check`，再 `daily done` 收尾。没有进行中的目标 → `maa fight <default_stage>`（失败同第 4 步）。
 7. `award`；`guard check`；写汇报 `private/reports/<YYYY-MM-DD-HHMM>.md` 与 `.json`（开始时就写一份"还在跑"，每一步后更新）。

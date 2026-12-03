@@ -153,6 +153,43 @@ def _refresh_details(r: _Run, dcfg: dict, env: dict, lk) -> None:
     r.save()
 
 
+MONTHLY_TIMEOUT_S = 10 * 60
+
+
+def _monthly_buys(r: _Run, dcfg: dict, env: dict, lk) -> None:
+    """`daily.monthly_buys: [{item: 模组数据块, count: 4}]`：每月（1 日 04:00 换期，和商店限购一样）在采购中心换够这么多
+    （`craft <物品> --count N`，商品、价格见 knowledge/shops）。本月已经换了多少（手动换的也算）由 craft 记在
+    state/monthly_buys.json；
+    没换成只记一条告警，下次日常再试。用户 12-04 同意每月用高级凭证换 4 个模组数据块。"""
+    buys = dcfg.get("monthly_buys") or []
+    if not isinstance(buys, list) or not buys:
+        return
+    from maapilot.flows import craft as craftmod
+    done = []
+    for b in buys:
+        item = str((b or {}).get("item") or "").strip()
+        want = int((b or {}).get("count") or 0)
+        left = want - craftmod.bought_this_month(item) if item else 0
+        if not item or left <= 0:
+            continue
+        daily._set_step(f"shop:{item}")
+        lk.heartbeat(step=f"shop:{item}")
+        cliutil.log(f"[daily] 每月兑换：{item} ×{left} …")
+        code, env_ = daily.maapilot_call(["craft", item, "--count", str(left)], env, timeout_s=MONTHLY_TIMEOUT_S)
+        if code == 0:                                   # craft 自己记进 state/monthly_buys.json
+            d = env_.get("data") or {}
+            done.append({"item": item, "count": left, "currency": d.get("currency"), "unit_price": d.get("unit_price"),
+                         "balance_after": d.get("balance_after")})
+        else:
+            err = env_.get("error") or {}
+            r.data["alerts"].append(f"每月兑换{item} ×{left} 没做成（{err.get('message') or err.get('code') or f'退出码 {code}'}），"
+                                    "下次日常再试；什么都没花的话不用管")
+        r.event("monthly_buy", item=item, count=left, code=code)
+    if done:
+        r.data["monthly_buys"] = done
+    r.save()
+
+
 # --- 跑一个日常项 ----------------------------------------------------------------------------------------------------
 
 def _maa_task(r: _Run, cfg: dict, task: str, args: list[str], env: dict, lk,

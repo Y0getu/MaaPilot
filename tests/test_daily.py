@@ -77,6 +77,9 @@ def env(tmp_path, monkeypatch):
             return 1, {"ok": False, "data": {"log": "private/log/maa/x.log",
                                              **({"evidence": behavior["evidence"]} if behavior.get("evidence") else {})},
                        "error": {"code": behavior.get("fail_code", "maa_failed"), "message": f"{task} 卡住了"}}
+        if args[0] == "craft":                         # 真的 craft 换成了会自己记本月换了多少
+            from maapilot.flows import craft as craftmod
+            craftmod.note_monthly(args[1], int(args[3]))
         if task == "fight":
             return 0, {"ok": True, "data": {"stage": args[2], "times_done": 12, "sanity_used": 72,
                                             "medicine_used": 0}, "error": None}
@@ -1022,3 +1025,63 @@ def fake_crontab(tmp_path, monkeypatch, initial: str | None):
         store.write_text(initial, encoding="utf-8")
     monkeypatch.setenv("FAKE_CRONTAB_FILE", str(store))
     return script(tmp_path / "crontab", FAKE_CRONTAB)
+
+
+# --- 每月在采购中心换的东西（daily.monthly_buys） ----------------------------------------------------------------------
+
+def craft_cmds(env):
+    return [" ".join(c["args"]) for c in env["calls"] if c["args"][0] == "craft"]
+
+
+def _monthly(items):
+    cfg = yaml.safe_load(paths.CONFIG.read_text(encoding="utf-8"))
+    cfg["daily"]["monthly_buys"] = items
+    paths.CONFIG.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+
+
+def test_monthly_buys_once_a_month(capsys, env, monkeypatch):
+    """每月换一次（1 日 04:00 换期）：本月换过了就不再换，下个月再换。"""
+    from datetime import datetime
+    from maapilot.knowledge.calendar import GAME_TZ
+    _monthly([{"item": "模组数据块", "count": 4}])
+    monkeypatch.setattr(daily, "now", lambda: datetime(2026, 12, 4, 5, 0, tzinfo=GAME_TZ))
+    code, out = run(capsys, "daily", "run")
+    assert code == 0, out
+    assert "craft 模组数据块 --count 4" in craft_cmds(env)
+    assert out["data"]["monthly_buys"][0]["count"] == 4
+    close(capsys)
+    env["calls"].clear()
+    code, out = run(capsys, "daily", "run")
+    assert code == 0 and craft_cmds(env) == []
+    close(capsys)
+    env["calls"].clear()
+    monkeypatch.setattr(daily, "now", lambda: datetime(2027, 1, 1, 4, 30, tzinfo=GAME_TZ))
+    run(capsys, "daily", "run")
+    assert "craft 模组数据块 --count 4" in craft_cmds(env)
+
+
+def test_monthly_buy_failure_is_an_alert_and_retried(capsys, env):
+    _monthly([{"item": "模组数据块", "count": 4}])
+    env["behavior"]["fail"] = {"模组数据块"}
+    code, out = run(capsys, "daily", "run")
+    assert code == 0, out
+    assert out["data"]["failed"] == [] and any("每月兑换模组数据块" in a for a in out["data"]["alerts"])
+    close(capsys)
+    env["calls"].clear()
+    env["behavior"]["fail"] = set()
+    run(capsys, "daily", "run")
+    assert "craft 模组数据块 --count 4" in craft_cmds(env)
+
+
+def test_no_monthly_buys_by_default_or_with_only(capsys, env):
+    run(capsys, "daily", "run")
+    assert craft_cmds(env) == []
+
+
+def test_monthly_buys_count_manual_purchases(capsys, env, monkeypatch):
+    """这个月已经手动换过 3 个：日常只补 1 个。"""
+    from maapilot.flows import craft as craftmod
+    _monthly([{"item": "模组数据块", "count": 4}])
+    craftmod.note_monthly("模组数据块", 3)
+    run(capsys, "daily", "run")
+    assert craft_cmds(env) == ["craft 模组数据块 --count 1"]

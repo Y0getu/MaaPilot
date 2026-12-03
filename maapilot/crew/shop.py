@@ -24,6 +24,8 @@ TABS = ("可露希尔推荐", "源石交易所", "组合包", "时装商店", "�
 SUBTABS = ("资质凭证区", "高级凭证区", "通用凭证区", "采购凭证区", "寻访参数模型")
 SUBTABS_ROI = (0, 150, 250, 510)       # 凭证交易所左侧分区 x≈170：资质 y≈193、高级 y≈291、通用 y≈390、采购 y≈488、寻访参数模型 y≈586
 BALANCE_ROI = (1070, 20, 85, 40)       # 顶栏余额 图标+数字：资质 / 高级 / 通用 / 采购凭证(第 4 个，红，数字 x≈1085–1140, y≈40) / 情报
+BALANCE_ROIS = {"4006": BALANCE_ROI,   # 采购凭证
+                "4004": (812, 20, 78, 40)}   # 高级凭证（第 2 个，黄，数字 x≈830–875；台服真机 12-04）
 GOODS_ROI = (255, 140, 1025, 510)      # 商品卡 4×2：顶部名称条、右上"剩余N"、底部价格条
 GOODS_SWIPE = ((1150, 400), (350, 400))  # 商品网格横着翻：芯片助剂在第二屏第一列第一行（≈433,260）
 GOODS_PAGES = 4                        # 最多翻几屏
@@ -96,8 +98,11 @@ def _texts(g, roi) -> list[str]:
     return [h.text for h in g.ocr(roi)]
 
 
-def read_balance(g) -> int | None:
-    return parse_balance(_texts(g, BALANCE_ROI))
+def read_balance(g, currency: str = "4006") -> int | None:
+    roi = BALANCE_ROIS.get(currency)
+    if roi is None:
+        raise ShopAborted(f"不知道顶栏哪里是物品 {currency} 的余额")
+    return parse_balance(_texts(g, roi))
 
 
 def on_store(g, img=None) -> bool:
@@ -146,7 +151,7 @@ def find_goods(g, item_name: str):
     return None
 
 
-def buy(item_name: str, count: int, *, shop: str, tab: str, unit_price: int) -> dict:
+def buy(item_name: str, count: int, *, shop: str, tab: str, unit_price: int, currency: str = "4006") -> dict:
     """兑换 count 件 item_name。→ {item, count, unit_price, before, after}（after 读不到为 None）。
     READY 为假 → ShopNotReady（不碰模拟器）；确认前停下 → ShopAborted（什么都没花）。"""
     if not READY:
@@ -156,7 +161,7 @@ def buy(item_name: str, count: int, *, shop: str, tab: str, unit_price: int) -> 
     from maapilot.crew.core import Game
     g = Game()
     goto_tab(g, shop, tab)
-    before = read_balance(g)
+    before = read_balance(g, currency)
     if before is None:
         g.save("shop_balance_unread")
         raise ShopAborted("读不到余额")
@@ -180,9 +185,9 @@ def buy(item_name: str, count: int, *, shop: str, tab: str, unit_price: int) -> 
         raise ShopAborted("购买框核对不过，没有购买：" + "；".join(problems), balance=before)
     g.tap(*BTN_BUY, delay=2.5)
     for _ in range(8):                             # 获得物资：点空白关掉
-        if g.find(r"获得物资", (500, 120, 280, 60)):
+        if g.find(r"[获獲]得物[资資]", (500, 120, 280, 60)):
             g.tap(640, 640, delay=2.0)
             break
         time.sleep(1)
     g.save("shop_after")
-    return {"item": item_name, "count": count, "unit_price": unit_price, "before": before, "after": read_balance(g)}
+    return {"item": item_name, "count": count, "unit_price": unit_price, "before": before, "after": read_balance(g, currency)}
