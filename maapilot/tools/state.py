@@ -468,6 +468,9 @@ def _read_one(g, name: str, info: dict) -> dict:
         try:
             det = opdetail.read_detail(g, name, cur["elite"], _skill_count(info), _game_modules(name))
             mastery, modules, equipped = det["mastery"], det["modules"], det["equipped"]
+            if det.get("module_error"):
+                unread.append("模组")
+                cliutil.log(f"[state op] {name}：模组没读成（{det['module_error']}）")
         except Exception as e:                           # noqa: BLE001 - 专精、模组没读成：前面读到的照样算
             g.save(f"state_op_detail_{name}")
             unread += ["专精", "模组"]

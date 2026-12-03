@@ -307,3 +307,20 @@ def test_read_module_page_equipped_stage_needs_no_dialog():
     g = ModulePageGame()
     found = opdetail.read_module_page(g, {"type": "X", "stage": 2})
     assert found["X"] == {"locked": False, "level": 2} and not g.dialog and opdetail.UPGRADE_CANCEL not in g.taps
+
+
+def test_read_detail_without_module_panel_keeps_masteries():
+    """12-04 凛御银灰：游戏数据里有模组、服里还没上，干员页没有模组面板：不点"管理"，专精照样读到，模组记成没读成。"""
+    import numpy as np
+
+    class NoPanel(ModulePageGame):
+        def screencap(self):
+            return np.zeros((720, 1280, 3), np.uint8)
+
+        def ocr(self, roi=None, img=None):
+            return []
+
+    g = NoPanel()
+    det = opdetail.read_detail(g, "凛御银灰", 2, 3, [{"uniEquipId": "u", "uniEquipName": "m", "typeName2": "X"}])
+    assert det["modules"] is None and det["module_error"] == "no module panel"
+    assert det["mastery"] == {1: None, 2: None, 3: None} and g.taps == []

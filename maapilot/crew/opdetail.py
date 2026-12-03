@@ -176,7 +176,7 @@ def read_module_page(g: Game, equipped: dict) -> dict[str, dict]:
 
 def read_detail(g: Game, name: str, elite: int, skills: int, modules: list[dict]) -> dict:
     """On `name`'s operator page: {"mastery": {k: m|None}, "modules": [box.json-style dicts] | None,
-    "equipped": type|None}. `modules` are the operator's real modules from the game data (uniequip entries).
+    "equipped": type|None, "module_error": why the modules were not read (only then)}. `modules` are the operator's real modules from the game data (uniequip entries).
     Leaves the operator page as it was (comes back from the module page)."""
     img = g.screencap()
     mastery = read_masteries(img, skills) if elite >= 2 else {k: 0 for k in range(1, skills + 1)}
@@ -184,12 +184,16 @@ def read_detail(g: Game, name: str, elite: int, skills: int, modules: list[dict]
     if elite < 2 or not modules:
         mods = [_box_module(m, locked=True, level=0, equipped=False) for m in modules]
         return {"mastery": mastery, "modules": mods, "equipped": panel["type"]}
+    if panel["type"] is None and not panel["locked"]:
+        # 12-04 凛御银灰：游戏数据里有模组、这个服还没上，干员页没有模组面板（点"管理"那里会进详细资料页）
+        return {"mastery": mastery, "modules": None, "equipped": None, "module_error": "no module panel"}
     g.tap(*MODULE_MANAGE, delay=2.0)
     try:
         g.wait(*MODULE_PAGE_MARK, timeout=6)
     except TimeoutError:
         g.save(f"module_page_fail_{name}")
-        raise DetailError("module page did not open") from None
+        _back_to_operator_page(g)
+        return {"mastery": mastery, "modules": None, "equipped": panel["type"], "module_error": "module page did not open"}
     try:
         found = read_module_page(g, panel)
     finally:

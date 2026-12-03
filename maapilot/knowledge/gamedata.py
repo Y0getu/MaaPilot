@@ -62,7 +62,13 @@ def skill_names() -> dict[str, str]:
 
 @lru_cache(maxsize=1)
 def _by_name() -> dict[str, dict]:
-    return {c["name"]: c for c in _character_table().values()}
+    """Chinese name -> entry; a playable operator (char_*) wins over a token / trap of the same name
+    (Mon3tr, 可露希尔 also exist as summons / traps later in the table)."""
+    out: dict[str, dict] = {}
+    for cid, c in _character_table().items():
+        if c["name"] not in out or cid.startswith("char_"):
+            out[c["name"]] = c
+    return out
 
 
 @lru_cache(maxsize=1)
