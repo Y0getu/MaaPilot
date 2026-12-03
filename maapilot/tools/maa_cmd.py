@@ -41,7 +41,7 @@ DEFAULTS = {
                 "dorm_trust_enabled": True},
     "mall": {"shopping": True, "visit_friends": True, "buy_first": ["招聘许可"], "blacklist": ["家具零件"]},
     "award": {"award": True, "mail": True, "recruit": True},
-    "fight": {},
+    "fight": {"series": 0},                          # 代理倍率：0 = 能开几倍开几倍（MAA 按理智和剩余次数自己降），-1 不动，1–6 固定
     "annihilation": {},
     "closedown": {},
 }
@@ -141,6 +141,10 @@ def build_params(task: str, opts: dict, cfg: dict) -> tuple[str, dict, dict]:
             if int(times) < 1:
                 raise CliError("bad_arguments", "--times 至少 1", exit=BAD_REQUEST)
             params["times"] = int(times)
+        if opts.get("series") is not None:
+            params["series"] = int(opts["series"])
+        if task == "fight" and not -1 <= int(params.get("series", 0)) <= 6:
+            raise CliError("bad_arguments", "代理倍率（series）只能是 -1–6（0 = 自动开到最大）", exit=BAD_REQUEST)
         medicine = int(opts.get("medicine") or 0)
         if medicine < 0:
             raise CliError("bad_arguments", "--medicine 不能是负数", exit=BAD_REQUEST)
@@ -213,15 +217,20 @@ def result(task: str, mrun, info: dict) -> dict:
             "tasks": [{"name": t["name"], "status": t["status"]} for t in p.get("tasks") or []],
             "offline": mrun.offline, "log": common.rel(mrun.log)}
     if task in ("fight", "annihilation"):
-        times = p.get("fights") or p.get("fight_times") or 0
+        battles = p.get("fights") or 0
+        times = p.get("clears") or battles or p.get("fight_times") or 0   # 通关次数：一场 n 倍代理算 n 次
         first, last = p.get("sanity_first"), p.get("sanity_last")
         ap = info.get("ap_cost")
         failed, refund = p.get("proxy_failed") or 0, p.get("proxy_refund") or 0
+        spent = p.get("sanity_spent")
         data.update({"stage": info.get("code"), "times_done": times,
-                     "sanity_used": max(0, times * ap - refund) if ap else
+                     "sanity_used": max(0, spent - refund) if spent is not None else
+                     max(0, times * ap - refund) if ap else
                      (max(0, first[0] - last[0]) if first and last else None),
                      "sanity": {"current": last[0], "max": last[1]} if last else None,
                      "medicine_used": p.get("medicine") or 0, "drops": _drops(p.get("drops") or {})})
+        if battles and times != battles:             # 用了代理倍率：进了几场
+            data["battles"] = battles
         if failed:                                   # 代理没打赢：理智退回、没掉东西，MAA 照样算"完成"
             data["proxy_failed"] = failed
             data["note"] = f"{failed} 场代理失败（理智已退回、没掉东西）"
@@ -441,7 +450,7 @@ def collect_evidence(task: str, started, ended) -> dict:
 
 def run(task: str, **opts) -> dict:
     """跑一个 MAA 任务，不拿锁（调用方负责）。成功返回 data；失败抛 CliError（data 里是同样的结构）。
-    opts：stage、times、medicine、expiring_medicine、params（JSON 文本或 dict）、uri、formation、loop_times、timeout_s。"""
+    opts：stage、times、series、medicine、expiring_medicine、params（JSON 文本或 dict）、uri、formation、loop_times、timeout_s。"""
     from maapilot.crew import maa
     if task not in TASKS:
         raise CliError("unknown_task", f"不认识的任务 {task}（有：{', '.join(TASKS)}）", exit=BAD_REQUEST)
@@ -496,7 +505,7 @@ def run(task: str, **opts) -> dict:
 
 @common.logged
 def cmd(args):
-    opts = {k: getattr(args, k, None) for k in ("stage", "times", "medicine", "expiring_medicine", "params",
+    opts = {k: getattr(args, k, None) for k in ("stage", "times", "series", "medicine", "expiring_medicine", "params",
                                                    "formation", "uri", "loop_times", "formation_index", "add_trust",
                                                    "ignore_requirements", "support", "support_name", "raid")}
     with common.device(f"maa {args.task}", job=f"maa {args.task}") as lk:
@@ -518,7 +527,9 @@ def register(sub) -> None:
         _common(gs.add_parser(name, help=h), name)
     p = gs.add_parser("fight", help="刷关")
     p.add_argument("stage", help="关卡，如 1-7、CE-6、PR-C-2")
-    p.add_argument("--times", type=int, help="次数（默认打到理智用完）")
+    p.add_argument("--times", type=int, help="通关次数（默认打到理智用完；一场 N 倍代理算 N 次）")
+    p.add_argument("--series", type=int, metavar="N",
+                   help="代理倍率：0 自动开到最大（默认）、1–6 固定、-1 不切换")
     p.add_argument("--medicine", type=int, default=0, help="最多用几瓶理智液（默认 0）")
     p.add_argument("--expiring-medicine", type=int, nargs="?", const=2, metavar="天",
                    help="用 N 天内过期的理智液（不写天数为 2）")

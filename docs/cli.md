@@ -261,7 +261,7 @@ v0.1 的 `schedule`、`unseen_problems`、`session` 去掉了（不再自己定�
 | `infrast` | | Infrast（基建换班、收菜；无人机加速贸易站） |
 | `mall` | | Mall（信用商店、访问好友；优先买招聘许可，不买家具零件） |
 | `award` | | Award（任务奖励、邮件、免费单抽） |
-| `fight <关卡>` | `[--times N] [--medicine N] [--expiring-medicine [天]]` | Fight（刷关；`--times` 默认打到理智用完；`--medicine` 默认 0；`--expiring-medicine` 只用 N 天内过期的，不写天数为 2） |
+| `fight <关卡>` | `[--times N] [--series N] [--medicine N] [--expiring-medicine [天]]` | Fight（刷关；`--times` 是通关次数，默认打到理智用完；`--series` 代理倍率，默认 0 = 能开几倍开几倍（理智或剩余次数不够时 MAA 自己降），1–6 固定、-1 不切换，也可写在 `daily.params.fight`；`--medicine` 默认 0；`--expiring-medicine` 只用 N 天内过期的，不写天数为 2）。结果的 `times_done` 是通关次数（一场 N 倍算 N 次），`sanity_used` 按日志里每场写的理智加总，开了倍率时另有 `battles`（进了几场） |
 | `annihilation` | `[--stage <剿灭关>] [--times N] [--medicine N]` | Fight（剿灭；默认当期剿灭、打 1 次；`--stage` 也可写 龙门外环 / 龙门市区 / 切尔诺伯格） |
 | `copilot <作业>` | `[--formation] [--formation-index 1-4] [--add-trust] [--ignore-requirements] [--support 0-3] [--support-name <干员>] [--raid normal\|raid\|both] [--loop-times N]` | `maa copilot`（作业：`prts://<id>`（旧写法 `maa://<id>`、纯数字也认；作业集 `prts://s<id>` 还不支持）或本地 JSON，如 `copilot strip` 存的。作业站的作业先取下来存成 `private/cache/copilot/<id>.json` 再把文件交给 maa-cli：0.7.6 起它的作业码改成 `prts://`、`maa://` 会报弃用，0.7.5 只认 `maa://`，给文件哪个版本都一样，`data.copilot.file` 是这个文件；`--formation` 自动编队，`--formation-index` 用第几个编队，`--add-trust` 空位按信赖从低到高补人；`--ignore-requirements` 不管作业写的练度要求照样开打；`--support` 助战：0 不用（默认）、1 只缺一人时借、2 缺一人时借否则借 `--support-name`、3 缺一人时借否则随便借；`--raid raid` 突袭：只给一份作业时 maa-cli 丢掉突袭设置、按屏幕上的模式打，所以开打前截一张图核对关卡详情页是突袭模式（只看、不点），核对结果写进 `data.copilot.raid_check: {mode, shot}`，不是突袭就不开打（`not_raid_mode`，见下）；`--raid both` 单份作业做不到，退出码 2（`bad_arguments`），分两次跑；不用理智液。用了哪些写进 `data.copilot`） |
 | `closedown` | | CloseDown（关游戏） |
@@ -673,7 +673,7 @@ MAA 一般在活动开始后一两天的资源热更新里加上这期），能�
 | `op upgrade <干员> [--elite E] [--level L] [--skill N]` | 升级 / 精英化 / 升技能（通用技能等级 1–7）到指定练度（`maapilot/crew/upgrade.py`）。只给一部分时，没给的按现在的练度：只给 `--level` 就在当前精英阶段内升；只给 `--elite` 就升到那一阶的 1 级 |
 | `op mastery <干员> --skill K --rank M` | 在训练室开始技能 K 的下一级专精，不超过专 M（一次开一级；缺的 T3 以上材料先合成，要用 `state depot` 快照；`maapilot/crew/mastery.py`） |
 | `op progress <干员> [--elite E] [--skill-level N] [--mastery K:M …] [--allow-catalyst]` | 交给 MAA 本体的干员培养（MaaCore 的 OperProgress，见下）：精英化到精 E（1–2）、技能升到 N 级（2–7）、技能 K 专到 M（`--mastery` 可写多次）。不管等级、模组 |
-| `craft <物品> [--count N]` | 精英材料走加工站（`maapilot/crew/craft.py`，只合这一样：中间材料先各自 `craft`，顺序看 `calc craft`）；双芯片走制造站（`manufacture.py`，造完改回原产物）；商店兑换的（芯片助剂，花采购凭证）走采购中心（`shop.py`，确认框上核对总价，对不上不买） |
+| `craft <物品> [--count N]` | 精英材料走加工站（`maapilot/crew/craft.py`，只合这一样：中间材料先各自 `craft`，顺序看 `calc craft`；一条命令合完：每批合驻站干员心情撑得住的份数，心情用完就在加工页面点干员卡换一个心情满的（有加工站技能的优先，不碰在别的设施上班的）接着合，换上的人在 `swapped`；换人页第一屏没人心情够时剩下的超负荷合完、`overload: true`）；双芯片走制造站（`manufacture.py`，造完改回原产物）；商店兑换的（芯片助剂，花采购凭证）走采购中心（`shop.py`，确认框上核对总价，对不上不买） |
 
 `op progress` 不经 maa-cli（它还不认这个任务类型），在子进程里直接加载 MaaCore（`maapilot/crew/maacore.py`、
 `maacore_runner.py`；本体和 maa-cli 共用一份，低于 v6.19.0 才用单独装的；资源先用本体自带的，再叠加 maa-cli 热更新的），回调全文记在 `data.log`（`private/log/maa/<时间>-op-progress.log`）。
@@ -706,7 +706,7 @@ MaaCore 跑完任务、回报完结果之后才异常退出的（v6.23 在 macOS
  "log": "private/log/maa/…-op-progress.log", "duration_s": 20.5, "home": true}
 // （MaaCore 跑完之后才异常退出时多一个 "exit_crash": true）
 // craft
-{"item": "聚酸酯块", "count": 3, "times": 3, "station": "WORKSHOP", "shot": "…", "verified": true}
+{"item": "聚合剂", "count": 8, "times": 8, "station": "WORKSHOP", "shot": "…", "verified": true, "swapped": ["芳汀"]}
 {"item": "辅助双芯片", "count": 2, "station": "MANUFACTURE", "made": 2, "original": "赤金", "restored": true}
 {"item": "芯片助剂", "count": 1, "station": "SHOP", "currency": "采购凭证", "unit_price": 90, "balance_before": 727, "balance_after": 637}
 ```

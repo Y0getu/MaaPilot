@@ -127,9 +127,70 @@ def test_craft_workshop(capsys, monkeypatch):
     monkeypatch.setattr(craft_flow, "_offer", lambda iid: None)
     done = []
     monkeypatch.setattr(crew_craft, "goto_workshop", lambda g: None)
-    monkeypatch.setattr(crew_craft, "craft_once", lambda g, n, t: done.append((n, t)))
+
+    def craft_all(g, n, t):
+        done.append((n, t))
+        return {"verified": True, "swapped": ["芳汀"], "overload": False}
+    monkeypatch.setattr(crew_craft, "craft_all", craft_all)
     code, out = run(capsys, "craft", "聚酸酯块", "--count", "3")
     assert code == 0 and done == [("聚酸酯块", 3)] and out["data"]["station"] == "WORKSHOP"
+    assert out["data"]["swapped"] == ["芳汀"] and "overload" not in out["data"]
+
+
+# ---- 加工站心情：一次合完，心情用完在加工页面上换人（12-03 用户说的） -------------------------
+
+def _craft_all_fakes(monkeypatch, fits, swaps):
+    """fit_count 依次返回 fits；swap_operator 依次返回 swaps 里的名字（是异常就抛）。→ 记录 craft_once 的调用。"""
+    calls = []
+    fits, swaps = list(fits), list(swaps)
+    monkeypatch.setattr(crew_craft, "select_formula", lambda g, n: None)
+    monkeypatch.setattr(crew_craft, "recipe_mood", lambda n: 8)
+    monkeypatch.setattr(crew_craft, "fit_count", lambda g, n, left: min(left, fits.pop(0)))
+
+    def swap(g, need):
+        s = swaps.pop(0)
+        if isinstance(s, Exception):
+            raise s
+        return s
+    monkeypatch.setattr(crew_craft, "swap_operator", swap)
+
+    def once(g, n, t, selected=False):
+        calls.append((t, selected))
+        return {"verified": True}
+    monkeypatch.setattr(crew_craft, "craft_once", once)
+    return calls
+
+
+def test_craft_all_enough_mood_one_batch(monkeypatch):
+    calls = _craft_all_fakes(monkeypatch, [8], [])
+    res = crew_craft.craft_all(object(), "聚合剂", 8)
+    assert calls == [(8, True)] and res["swapped"] == [] and res["verified"] is True and not res["overload"]
+
+
+def test_craft_all_swaps_when_mood_runs_out(monkeypatch):
+    """心情只够 3 份：合 3 份，换芳汀进来，接着把剩下的 5 份合完（不回首页、不分成几条命令）。"""
+    calls = _craft_all_fakes(monkeypatch, [3, 0, 5], ["芳汀"])
+    res = crew_craft.craft_all(object(), "聚合剂", 8)
+    assert calls == [(3, True), (5, True)]
+    assert res["swapped"] == ["芳汀"] and res["times"] == 8 and res["verified"] is True
+
+
+def test_craft_all_overloads_when_nobody_has_mood(monkeypatch):
+    """换人页上没人心情够：剩下的照样合（游戏允许超负荷加工），记下 overload。"""
+    calls = _craft_all_fakes(monkeypatch, [2, 0], [crew_craft.CraftError("no operator")])
+    res = crew_craft.craft_all(object(), "聚合剂", 6)
+    assert calls == [(2, True), (4, False)] and res["overload"] is True and res["swapped"] == []
+
+
+def test_choose_operator_prefers_full_mood_with_workshop_skill():
+    c = crew_craft.choose_operator
+    a = {"name": "九色鹿", "mood": (24, 24), "workshop": False}
+    b = {"name": "芳汀", "mood": (24, 24), "workshop": True}
+    d = {"name": "泥岩", "mood": (12, 24), "workshop": True}
+    assert c([a, b, d], 8)["name"] == "芳汀"
+    assert c([d, a], 8)["name"] == "九色鹿"                    # 心情满的先于半满的
+    assert c([d], 8)["name"] == "泥岩"
+    assert c([d], 16) is None and c([{"name": "?", "mood": None, "workshop": True}], 1) is None
 
 
 def test_craft_not_craftable(capsys, monkeypatch):

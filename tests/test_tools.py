@@ -105,6 +105,60 @@ def test_proxy_failure_is_not_a_drop(tmp_path):
     assert "代理失败" in d["note"] and all(x["name"] != "理智" for x in d["drops"])
 
 
+SERIES_LOG = """[2026-12-03 20:35:09 INFO ] Current sanity: 210/210
+[2026-12-03 20:35:11 INFO ] Mission started (6 times, use 36 sanity)
+[2026-12-03 20:36:41 INFO ] Drops: 固源岩 × 9, 龍門幣 × 432
+[2026-12-03 20:36:49 INFO ] Current sanity: 174/210
+[2026-12-03 20:36:50 INFO ] Mission started (6 times, use 36 sanity)
+[2026-12-03 20:38:19 INFO ] Drops: 理智 × 36
+[2026-12-03 20:38:27 INFO ] Current sanity: 174/210
+[2026-12-03 20:38:29 INFO ] Mission started (2 times, use 12 sanity)
+[2026-12-03 20:39:53 INFO ] Drops: 固源岩 × 3, 龍門幣 × 144
+"""
+
+
+def test_series_counts_clears_and_logged_sanity(tmp_path):
+    """代理倍率：一场 n 倍算 n 次通关、用日志里写的理智；代理失败退回的理智照样扣掉；进了几场另记 battles。"""
+    from types import SimpleNamespace
+
+    from maapilot.crew import maa
+    from maapilot.tools import maa_cmd
+    log = tmp_path / "x.log"
+    log.write_text(SERIES_LOG, encoding="utf-8")
+    p = maa.timeline(log)
+    assert p["fights"] == 3 and p["clears"] == 14 and p["sanity_spent"] == 84 and p["proxy_refund"] == 36
+    run = SimpleNamespace(parsed=p, ok=True, duration_s=300, offline=False, log=log)
+    d = maa_cmd.result("fight", run, {"code": "1-7", "ap_cost": 6})
+    assert d["times_done"] == 14 and d["battles"] == 3 and d["sanity_used"] == 48 and d["proxy_failed"] == 1
+    p1 = maa.timeline(_write(tmp_path / "y.log", PROXY_FAIL_LOG))     # 1 倍时不多出 battles
+    d1 = maa_cmd.result("fight", SimpleNamespace(parsed=p1, ok=True, duration_s=1, offline=False, log=log),
+                        {"code": "YW-6", "ap_cost": 21})
+    assert "battles" not in d1 and d1["times_done"] == 2 and d1["sanity_used"] == 21
+
+
+def _write(path, text):
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_fight_series_param(cfg):
+    from maapilot import config
+    from maapilot.tools import maa_cmd
+    _, p, _ = maa_cmd.build_params("fight", {"stage": "ZZ-9"}, config.load())
+    assert p["series"] == 0                                           # 默认自动开到最大
+    _, p, _ = maa_cmd.build_params("fight", {"stage": "ZZ-9", "series": 3}, config.load())
+    assert p["series"] == 3
+    c = config.load()
+    c["daily"]["params"]["fight"] = {"series": 1}
+    assert maa_cmd.build_params("fight", {"stage": "ZZ-9"}, c)[1]["series"] == 1
+    for bad in (7, -2):
+        with pytest.raises(CliError) as e:
+            maa_cmd.build_params("fight", {"stage": "ZZ-9", "series": bad}, config.load())
+        assert e.value.code == "bad_arguments"
+    _, p, _ = maa_cmd.build_params("annihilation", {}, config.load())
+    assert "series" not in p
+
+
 def test_to_toml():
     from maapilot.crew import maa
     text = maa.to_toml([{"name": "f", "type": "Fight", "params": {"stage": "1-7", "stone": 0, "x": [1, "a"]}}])

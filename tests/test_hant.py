@@ -140,6 +140,9 @@ def test_terms_applied_after_chars():
     assert hant.to_simplified("先鋒晶片組") == "先锋芯片组"
     assert hant.to_simplified("狙擊雙晶片") == "狙击双芯片"
     assert hant.to_simplified("晶片助劑") == "芯片助剂"
+    # 12-03 真机：基建房间、加工站的按钮
+    assert hant.to_simplified("設施資訊") == "设施信息"
+    assert hant.to_simplified("點選進行加工") == "点击进行加工"
 
 
 def test_item_accepts_traditional(monkeypatch):

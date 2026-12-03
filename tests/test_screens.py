@@ -187,6 +187,37 @@ def test_craft_set_count_stops_when_unread(game):
     assert g.actions == [("tap", *craft.BTN_MIN)]
 
 
+# ---- 加工站心情 / 换人（12-03 繁中服真机） -----------------------------------------------
+def test_craft_mood_and_overload(game):
+    """心情 0/24 的干员选了 1 份：游戏提示"超负荷加工"、消耗心情 8（不享受泥岩"恒定为 2"的技能）。"""
+    from maapilot.crew import craft
+    g = show(game, "craft_overload_0-24_cost8")
+    assert craft.read_mood(g) == (0, 24)
+    assert craft.overloaded(g)
+    assert craft.read_cost_mood(g) == 8
+    g = show(game, "craft_mood_0-24")                       # 份数 0：没有超负荷提示
+    assert craft.read_mood(g) == (0, 24)
+    assert not craft.overloaded(g)
+
+
+@pytest.mark.parametrize("name, op, mood", [("workshop_pick_full_skill", "芳汀", (24, 24)),
+                                             ("workshop_pick_12-24", "泥岩", (12, 24)),
+                                             ("workshop_pick_current_0-24", "泥岩", (0, 24))])
+def test_workshop_pick_info(game, name, op, mood):
+    from maapilot.crew import craft
+    g = show(game, name)
+    assert craft._pick_info(g) == {"name": op, "mood": mood, "workshop": True}
+
+
+def test_workshop_pick_busy_cards(game):
+    """换人页第一张是驻站的（卡上 B105、注意力涣散），旁边闲着的九色鹿不算忙。"""
+    from maapilot.crew import craft
+    g = show(game, "workshop_pick_current_0-24")
+    img = g.screencap()
+    busy = [bool(g.find(craft.CARD_BUSY, (x - 75, 78, 150, 180), img)) for x, y in craft.PICK_CARDS[:2]]
+    assert busy == [True, False]
+
+
 # ---- 认得的遮挡 -----------------------------------------------------------------
 def test_overlay_mastery_done(game):
     """专精练完的整屏提示（10-06～10-11 挡住 8 次专精快捷操作）：认得出，点对勾关掉。"""

@@ -67,8 +67,11 @@ def goto_workshop(g: Game) -> None:
         hit = g.find(r"点击进行加工", (0, 660, 200, 50))
         if hit:
             g.tap_hit(hit, delay=3)
-            g.wait(r"加工份数", (1040, 400, 140, 50))
-            return
+            try:                                 # 进驻信息面板开着时这一下只是关面板（12-03 真机），再来一轮
+                g.wait(r"加工份数", (1040, 400, 140, 50), timeout=6)
+                return
+            except TimeoutError:
+                continue
         try:
             nav.goto_room(g, r"加工站")
         except RuntimeError:
@@ -187,11 +190,13 @@ def _back_to_workshop(g: Game) -> bool:
     return False
 
 
-def craft_once(g: Game, name: str, times: int) -> dict:
+def craft_once(g: Game, name: str, times: int, selected: bool = False) -> dict:
     """合 times 份 name。→ {item, times, before, after, verified}：before / after 是第一种原料的(有, 要)，
-    verified 为真 = 原料正好少了这次要用的数（真合成了）；读不出为 None。"""
-    select_formula(g, name)
-    set_count(g, name, times)
+    verified 为真 = 原料正好少了这次要用的数（真合成了）；读不出为 None。
+    selected=True：配方已选好、份数已调好（craft_all 按心情调过），直接开始。"""
+    if not selected:
+        select_formula(g, name)
+        set_count(g, name, times)
     before = read_label(g)
     for h in g.ocr((960, 120, 320, 560)):
         if any(w in h.text for w in STOP_WORDS):
@@ -214,12 +219,151 @@ def craft_once(g: Game, name: str, times: int) -> dict:
     return {"item": name, "times": times, "before": before, "after": after, "verified": verified}
 
 
+# --- 心情：一次合完，心情不够就在加工页面上直接换人 ----------------------------------------
+# 12-03 用户说：合成一次合完；干员心情耗尽就换一个心情够的进来接着合（优先有加工站技能的），不要回首页；
+# 回不了基建就直接在加工页面换人。加工页面左边的干员卡点一下就是换人页（12-03 真机）。
+# 心情不够时游戏照样能合（"干员将进行超负荷加工，超出部分不享受后勤技能加成"），所以不能等它报错，自己先算。
+OP_CARD = (125, 350)                        # 加工页面左边的干员卡：点开换人页
+OP_MOOD_ROI = (140, 485, 90, 32)            # 卡上的"心情 0/24"
+COST_MOOD_ROI = (1125, 205, 95, 45)         # 右上"消耗 · 心情"下面的数（这次份数要的心情）
+OVERLOAD_ROI = (690, 350, 300, 70)          # "干员将进行超负荷加工"
+PICK_CONFIRM_ROI = (1020, 645, 170, 65)     # 换人页右下"确认"
+PICK_CONFIRM = (1102, 677)
+PICK_NAME_ROI = (25, 145, 150, 50)          # 换人页左边：选中的干员名字
+PICK_MOOD_ROI = (280, 145, 100, 45)         #               心情 24/24
+PICK_SKILL_ROI = (25, 200, 360, 260)        #               基建技能说明
+# 换人页的卡片（第一张是现在驻站的），只看第一屏
+PICK_CARDS = [(x, y) for y in (200, 480) for x in (480, 625, 770, 915, 1060)]
+CARD_BUSY = r"^B\d{3}$|注意力|工作中"           # 卡上的房间号（在别的设施上班）、注意力涣散（心情 0）
+
+
+def read_mood(g: Game, roi=OP_MOOD_ROI, img=None) -> tuple[int, int] | None:
+    """干员心情 → (现在, 上限)；读不出 → None。"""
+    return reading.have_need_of(g.ocr(roi, img))
+
+
+def read_cost_mood(g: Game, img=None) -> int | None:
+    """右上"消耗"里的心情数（这次份数要的心情）。这个字体的 2 常读成 Z。读不出 → None。"""
+    for h in g.ocr(COST_MOOD_ROI, img):
+        t = h.text.strip().upper().replace("Z", "2").replace("O", "0")
+        if t.isdigit():
+            return int(t)
+    return None
+
+
+def overloaded(g: Game, img=None) -> bool:
+    return g.find(r"超.荷加工", OVERLOAD_ROI, img) is not None        # 超负荷 / 繁中服没转换时的超負荷
+
+
+def recipe_mood(name: str) -> int:
+    """配方本来每份要的心情（没有技能减免）；查不到 → 0。"""
+    from maapilot.tools.calc import _mood
+    try:
+        return int(_mood().get(_recipes.resolve_item(name), 0))
+    except _recipes.UnknownNameError:
+        return 0
+
+
+def fit_count(g: Game, name: str, left: int) -> int:
+    """配方已选好：按驻站干员的心情把份数调到心情撑得住的最多份（≤ left），返回份数；一份都撑不住 → 0。
+    心情读不出就看有没有"超负荷"：没有就照 left 合。"""
+    set_count(g, name, 1)
+    img = g.screencap()
+    if overloaded(g, img):
+        return 0
+    mood = read_mood(g, img=img)
+    per = read_cost_mood(g, img) or recipe_mood(name)
+    n = left if mood is None or per <= 0 else max(1, min(left, mood[0] // per))
+    while n > 1:
+        set_count(g, name, n)
+        if not overloaded(g):
+            break
+        n -= 1
+    if n == 1:
+        set_count(g, name, 1)
+    return n
+
+
+def _pick_info(g: Game, img=None) -> dict:
+    img = img if img is not None else g.screencap()
+    name = " ".join(h.text for h in g.ocr(PICK_NAME_ROI, img)).strip()
+    skill = " ".join(h.text for h in g.ocr(PICK_SKILL_ROI, img))
+    return {"name": name, "mood": read_mood(g, PICK_MOOD_ROI, img), "workshop": "加工站" in skill}
+
+
+def choose_operator(candidates: list[dict], need: int) -> dict | None:
+    """换谁：心情满的、有加工站技能的优先；再是心情满的；再是心情最多、够 need 的。都不够 → None。"""
+    ok = [c for c in candidates if c.get("mood") and c["mood"][0] >= max(1, need)]
+    if not ok:
+        return None
+    full = [c for c in ok if c["mood"][0] >= c["mood"][1]]
+    for group in ([c for c in full if c["workshop"]], full):
+        if group:
+            return group[0]
+    return max(ok, key=lambda c: c["mood"][0])
+
+
+def swap_operator(g: Game, need: int = 1) -> str:
+    """在加工页面上点干员卡进换人页，换一个心情够的干员进来（choose_operator），确认后回到加工页面。→ 换上来的名字。
+    只看换人页第一屏、没在别的设施上班的；一个都不行就取消（返回不换），报 CraftError。"""
+    g.tap(*OP_CARD, delay=2.5)
+    g.wait(r"确认", PICK_CONFIRM_ROI, timeout=10)
+    img = g.screencap()
+    current = PICK_CARDS[0]
+    g.tap(*current, delay=1.0)                       # 先把现在驻站的取消选中（加工站只有一个位置）
+    cands = []
+    for x, y in PICK_CARDS[1:]:
+        if g.find(CARD_BUSY, (x - 75, 78, 150, 180), img):
+            continue
+        g.tap(x, y, delay=1.0)
+        info = {**_pick_info(g), "pos": (x, y)}
+        g.tap(x, y, delay=0.8)                       # 看完取消选中
+        cands.append(info)
+        if info["workshop"] and info["mood"] and info["mood"][0] >= info["mood"][1]:
+            break                                    # 心情满、有加工站技能：就是他
+    pick = choose_operator(cands, need)
+    if pick is None:
+        g.back(delay=2.0)                            # 不换：返回加工页面（没点确认什么都没改）
+        raise CraftError(f"no operator with enough mood on the first page (looked at {len(cands)})")
+    g.tap(*pick["pos"], delay=1.0)
+    g.tap(*PICK_CONFIRM, delay=2.5)
+    if not g.find(r"加工份数", (1040, 400, 140, 50)):
+        goto_workshop(g)
+    return pick["name"]
+
+
+def craft_all(g: Game, name: str, times: int, max_swaps: int = 6) -> dict:
+    """一次把 times 份合完：每批合驻站干员心情撑得住的份数，心情用完就 swap_operator 换人接着合。
+    → {item, times, verified, batches: [craft_once 的结果], swapped: [换上来的干员], overload: bool}。
+    换人页上没有心情够的人了，剩下的照样合（超负荷，游戏允许，只是不享受技能加成），overload 记为真。"""
+    left, batches, swapped, overload = times, [], [], False
+    while left > 0:
+        select_formula(g, name)
+        n = left if overload else fit_count(g, name, left)
+        if n == 0:
+            if len(swapped) < max_swaps:
+                try:
+                    swapped.append(swap_operator(g, recipe_mood(name) or 1))
+                    continue
+                except CraftError:
+                    pass
+            overload, n = True, left
+        res = craft_once(g, name, n, selected=not overload)
+        batches.append(res)
+        left -= n
+    vs = [b.get("verified") for b in batches]
+    verified = False if False in vs else (True if vs and all(vs) else None)
+    return {"item": name, "times": times, "verified": verified, "batches": batches, "swapped": swapped,
+            "overload": overload}
+
+
 def run_crafts_in_session(g: Game, batches: list[tuple[str, int]]) -> list[dict]:
     goto_workshop(g)
     out = []
     for name, times in batches:
-        res = craft_once(g, name, times)
-        out.append({"item": name, "times": times, "ok": True, "verified": res.get("verified")})
+        res = craft_all(g, name, times)
+        out.append({"item": name, "times": times, "ok": True, "verified": res.get("verified"),
+                    "swapped": res.get("swapped")})
     return out
 
 
@@ -229,7 +373,7 @@ def run_crafts(batches: list[tuple[str, int]]) -> list[dict]:
     out = []
     for name, times in batches:
         try:
-            craft_once(g, name, times)
+            craft_all(g, name, times)
             out.append({"item": name, "times": times, "ok": True})
         except Exception as e:
             g.save(f"craft_error_{name}")

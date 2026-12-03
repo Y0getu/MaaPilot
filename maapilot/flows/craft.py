@@ -81,11 +81,16 @@ def craft(item: str, count: int) -> dict:
         pr.stage = "去加工站"
         cr.goto_workshop(g)
         pr.stage = f"合成 {name} ×{times}"
-        res = cr.craft_once(g, name, times) or {}
+        res = cr.craft_all(g, name, times) or {}
         pr.done.append({"item": name, "times": times})
         shot = g.save(f"craft_{name}")
-        return {"item": name, "count": count, "times": times, "station": "WORKSHOP", "shot": rel(shot),
-                "verified": res.get("verified")}
+        out = {"item": name, "count": count, "times": times, "station": "WORKSHOP", "shot": rel(shot),
+               "verified": res.get("verified")}
+        if res.get("swapped"):
+            out["swapped"] = res["swapped"]          # 心情用完时换进加工站的干员（按顺序）
+        if res.get("overload"):
+            out["overload"] = True                   # 换人页上没有心情够的人，剩下的超负荷合了（不享受技能加成）
+        return out
 
     return run_shortcut("craft", args, f"craft_error_{name}", body)
 

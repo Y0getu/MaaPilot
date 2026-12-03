@@ -35,7 +35,7 @@ TASK_RE = re.compile(r"^\[(?P<name>[^\]]+)\] (?:(?P<start>\d\d:\d\d:\d\d) - )?(?
                      r"\((?P<dur>[^)]*)\) )?(?P<status>Completed|Error|Unfinished|Unstarted)$")
 FIGHT_RE = re.compile(r"^Fight (?P<stage>\S+) (?P<n>\d+) times")
 SANITY_RE = re.compile(r"Current sanity: (\d+)/(\d+)")
-MISSION_RE = re.compile(r"Mission started")
+MISSION_RE = re.compile(r"Mission started(?: \((?P<n>\d+) times, use (?P<ap>\d+) sanity\))?")  # n 是代理倍率
 DROPS_RE = re.compile(r"\] Drops: (.*)")
 DROP_PART_RE = re.compile(r"\s*(.+?) × (\d+)")
 MEDICINE_RE = re.compile(r"\] Use (\d+) (?:expiring )?medicine\b")
@@ -429,14 +429,18 @@ def timeline(path: Path) -> dict:
     except OSError:
         return {}
     sanity, fights, drops, medicine = [], 0, {}, 0
+    clears, spent = 0, None                      # 代理倍率：一场打 n 倍、用 n 倍理智（"Mission started (n times, use x sanity)"）
     proxy_failed, refund = 0, 0
     for ln in text.splitlines():
         if m := SANITY_RE.search(ln):
             sanity.append([int(m.group(1)), int(m.group(2))])
         if m := MEDICINE_RE.search(ln):
             medicine += int(m.group(1))
-        if MISSION_RE.search(ln):
+        if m := MISSION_RE.search(ln):
             fights += 1
+            clears += int(m.group("n") or 1)
+            if m.group("ap"):
+                spent = (spent or 0) + int(m.group("ap"))
         if m := DROPS_RE.search(ln):
             parts = [mm for part in m.group(1).split(",") if (mm := DROP_PART_RE.match(part))]
             if parts and all(mm.group(1).strip() == "理智" for mm in parts):
@@ -446,7 +450,7 @@ def timeline(path: Path) -> dict:
             for mm in parts:
                 drops[mm.group(1).strip()] = drops.get(mm.group(1).strip(), 0) + int(mm.group(2))
     return {"sanity_first": sanity[0] if sanity else None, "sanity_last": sanity[-1] if sanity else None,
-            "fights": fights, "drops": drops, "medicine": medicine,
+            "fights": fights, "clears": clears, "sanity_spent": spent, "drops": drops, "medicine": medicine,
             "proxy_failed": proxy_failed, "proxy_refund": refund,
             "offline_seen": bool(OFFLINE_RE.search(text))}
 
