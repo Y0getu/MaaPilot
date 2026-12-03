@@ -111,3 +111,76 @@ def test_calc_need_uses_live_reading(capsys):
     assert cli.main(["calc", "need", "干员 丰川祥子 → 技能2 专3"]) == 0
     d = json.loads(capsys.readouterr().out)["data"]
     assert not d["need"]["items"] and d["need"]["lmd"] == 0
+
+
+MAA_SNAP = {"elite": 2, "level": 90, "potential": 1}                      # MAA 识别：没有技能、专精、模组
+
+
+def maa_box(at=None, **ops):
+    common.write_json(paths.STATE / "box.json", {"at": at or common.iso(), "source": "maa", "operators": ops})
+
+
+WEEDY_MODS = [{"id": "uniequip_002_weedy", "name": "仿生海龙改型", "type": "X", "level": 3, "equipped": False,
+               "locked": False},
+              {"id": "uniequip_003_weedy", "name": "新型仿生原型", "type": "Y", "level": 3, "equipped": True,
+               "locked": False}]
+
+
+def test_state_op_details_fill_maa_snapshot():
+    """MAA 识别读不出专精、模组：state op 在干员页读到的叠上去（专精、模组）。"""
+    maa_box(温蒂=MAA_SNAP)
+    live_box.record("温蒂", source="state op", elite=2, level=60, skill_level=7, mastery={1: 3, 2: 3, 3: 3},
+                    modules=WEEDY_MODS)
+    w = calc.box_snapshot()[0]["温蒂"]
+    assert [s["mastery"] for s in w["skills"]] == [3, 3, 3]
+    assert [m["type"] for m in w["modules"]] == ["X", "Y"] and w["modules"][1]["equipped"]
+    assert live_box.detail_at("温蒂") is not None
+
+
+def test_maa_snapshot_missing_parts_never_suspect():
+    """一天后的 MAA 快照本来就读不出专精、模组、技能等级：现场读数照用，不当成读错。"""
+    then = common.now() - timedelta(hours=30)
+    common.write_json(paths.STATE / "live.json", {"operators": {"温蒂": {
+        "skill_level": 7, "mastery": {"2": 3}, "modules": WEEDY_MODS, "at": then.isoformat(timespec="seconds"),
+        "detail_at": then.isoformat(timespec="seconds"), "source": "state op"}}})
+    maa_box(温蒂=MAA_SNAP)
+    w = calc.box_snapshot()[0]["温蒂"]
+    assert w["skill_level"] == 7 and w["skills"][0]["mastery"] == 3 and len(w["modules"]) == 2
+    assert live_box.suspects() == []
+
+
+def test_modules_lower_in_snapshot_is_contradiction():
+    then = common.now() - timedelta(hours=30)
+    common.write_json(paths.STATE / "live.json", {"operators": {"温蒂": {
+        "modules": WEEDY_MODS, "at": then.isoformat(timespec="seconds"), "source": "state op"}}})
+    box(温蒂={**MAA_SNAP, "modules": [{**WEEDY_MODS[0], "level": 1}, WEEDY_MODS[1]]})
+    (s,) = live_box.suspects()
+    assert s["parts"] == ["modules"]
+    assert calc.box_snapshot()[0]["温蒂"]["modules"][0]["level"] == 1          # 一天后还对不上：不再采用
+
+
+def test_copilot_check_sees_live_modules():
+    """作业练度核对用上现场读到的模组：要 χ 模组，读到解锁了 → 不是"读不到"。"""
+    from maapilot.tools import copilot_cmd
+    maa_box(温蒂=MAA_SNAP)
+    live_box.record("温蒂", source="state op", elite=2, level=60, modules=WEEDY_MODS)
+    mtypes = {"uniequip_002_weedy": "X", "uniequip_003_weedy": "Y"}
+    o = copilot_cmd.annotate_oper({"name": "温蒂", "skill": 2, "requirements": {"module": 1}},
+                                  copilot_cmd.load_box(), mtypes)
+    assert o["gaps"] == [] and "χ模组" not in o["unknown"]
+    o = copilot_cmd.annotate_oper({"name": "温蒂", "skill": 2, "requirements": {"module": 3}},
+                                  copilot_cmd.load_box(), mtypes)
+    assert o["gaps"] == ["要α模组，现在没有"]
+
+
+def test_stale_operators_picks_goal_ops_not_read_lately():
+    from maapilot.tools import state
+    write(goal("迷迭香 精2", "干员 迷迭香 → 精2 1级"), goal("温蒂 技能2专3", "干员 温蒂 → 技能2 专3"),
+          goal("水月 精2", "干员 水月 → 精2 1级"))
+    old = (common.now() - timedelta(days=9)).isoformat(timespec="seconds")
+    common.write_json(paths.STATE / "live.json", {"operators": {
+        "温蒂": {"modules": [], "detail_at": common.iso(), "at": common.iso(), "source": "state op"},
+        "水月": {"modules": [], "detail_at": old, "at": old, "source": "state op"}}})
+    maa_box()
+    assert state.stale_operators() == ["迷迭香", "水月"]                        # 没读过的在前；温蒂刚读过
+    assert state.stale_operators(limit=1) == ["迷迭香"]

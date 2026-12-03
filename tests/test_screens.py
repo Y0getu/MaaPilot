@@ -301,3 +301,47 @@ def test_screen_ocr_bad_image(capsys, tmp_path):
     (tmp_path / "x.png").write_bytes(b"not a png")
     code, env = _cli(capsys, "screen", "ocr", "--image", str(tmp_path / "x.png"))
     assert (code, env["error"]["code"]) == (2, "bad_image")
+
+
+@pytest.mark.parametrize("name, mastery", [("op_detail_ulpianus_m032", {1: 0, 2: 3, 3: 2}),
+                                           ("op_detail_weedy_m333", {1: 3, 2: 3, 3: 3})])
+def test_mastery_badges(game, name, mastery):
+    """干员页技能图标左上角的三个圆：白的几个就是专几（乌尔比安：技能1 专0、技能2 专3、技能3 专2）。"""
+    from maapilot.crew import opdetail
+    g = show(game, name)
+    assert opdetail.read_masteries(g.screencap(), 3) == mastery
+
+
+@pytest.mark.parametrize("name, panel", [("op_detail_ulpianus_m032", {"type": "X", "stage": 2, "locked": False}),
+                                         ("op_detail_weedy_m333", {"type": "Y", "stage": 3, "locked": False})])
+def test_module_panel(game, name, panel):
+    """干员页右下：装着的模组类型和 STAGE。"""
+    from maapilot.crew import opdetail
+    g = show(game, name)
+    assert opdetail.read_panel(g) == panel
+
+
+@pytest.mark.parametrize("name, cards", [
+    ("module_page_ulpianus_x2", [("X", "upgradable")]),             # 没满级：下面是 ︽ 升级钮
+    ("module_page_weedy_xy3", [("X", "max"), ("Y", "max")]),
+    ("module_page_helage_x_locked", [("X", "locked")]),             # 第三张卡只露出上半截：等滑下来再读
+])
+def test_module_cards(game, name, cards):
+    from maapilot.crew import opdetail
+    g = show(game, name)
+    got = opdetail.parse_cards(g.ocr(opdetail.MODULE_PAGE_ROI))
+    assert sorted((c["type"], c["status"]) for c in got) == cards
+
+
+def test_module_upgrade_dialog_target(game):
+    """︽ 打开的确认框"确认将乌尔比安的衣橱升至3级?"：读出 3（现在是 2 级），点的是 ✗。"""
+    from maapilot.crew import opdetail
+    g = show(game, "module_upgrade_to3")
+    g.show(SCREENS / "module_upgrade_to3.png")
+    # _upgrade_target 先点 ︽ 再读框：ImageGame 点了不换图，框一直在；读到 3 后点 ✗，框还在 → 报关不掉
+    with pytest.raises(opdetail.DetailError):
+        opdetail._upgrade_target(g, (876, 510))
+    taps = [a for a in g.actions if a[0] == "tap"]
+    assert taps[0][1:3] == (876, 510 + opdetail.MODULE_BUTTON_DY)
+    assert all(t[1:3] != (1120, 658) for t in taps)                   # 从不点 ✓
+    assert taps[1][1:3] == opdetail.UPGRADE_CANCEL

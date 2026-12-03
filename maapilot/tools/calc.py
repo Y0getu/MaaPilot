@@ -129,7 +129,9 @@ def _current_from_box(name: str, target: dict, current: dict, owned: dict | None
             except Exception:                            # noqa: BLE001 - 没有模组表、名字不对：留给下面报
                 continue
             md = next((x for x in mods if x.get("id") == mid), None)
-            cur["module"][t] = int((md or {}).get("level") or 0)
+            if md is not None and not md.get("locked") and md.get("level") is None:
+                continue                                 # 解锁了、等级没读出来：不猜，留给 --from
+            cur["module"][t] = 0 if (md or {}).get("locked") else int((md or {}).get("level") or 0)
     return cur
 
 

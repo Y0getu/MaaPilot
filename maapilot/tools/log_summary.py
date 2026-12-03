@@ -139,7 +139,13 @@ def _op_mastery(d):
 
 
 def _state_op(d):
-    return _pick(d, "name", "elite", "level", "skill_level")
+    if "operators" in d:
+        return {"operators": [_state_op(o) for o in d.get("operators") or []],
+                **({"failed": [f.get("name") for f in d["failed"]]} if d.get("failed") else {})}
+    out = _pick(d, "name", "elite", "level", "skill_level", "mastery")
+    if d.get("modules"):
+        out["modules"] = [f"{m.get('type')}{'锁' if m.get('locked') else m.get('level')}" for m in d["modules"]]
+    return out
 
 
 def _op_progress(d):

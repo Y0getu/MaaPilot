@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 
 from maapilot import paths
+from maapilot import cliutil
 from maapilot.cliutil import BAD_REQUEST, FAILED, CliError
 from maapilot.tools import common
 
@@ -435,31 +436,118 @@ def cmd_sanity(args):
     return out
 
 
+STALE_DAYS = 7                                           # state op --stale：专精、模组多少天没读过算旧
+STALE_MAX = 3                                            # state op --stale：一次最多读几名
+
+
+def _game_modules(name: str) -> list[dict]:
+    """游戏数据里这名干员的模组（不含初始证章）；没有模组表 → []。"""
+    try:
+        from maapilot.knowledge import gamedata
+        return gamedata.modules_of(name)
+    except Exception:                                    # noqa: BLE001 - 没有模组表：模组读不了，专精照读
+        return []
+
+
+def _skill_count(info: dict) -> int:
+    s = info.get("skills")
+    return len(s) if isinstance(s, (list, tuple)) else int(s or 0)
+
+
+def _read_one(g, name: str, info: dict) -> dict:
+    """在干员页读一名干员：精英化、等级、技能等级、各技能专精、模组。记进现场练度（live_box）。"""
+    from maapilot.crew import opdetail
+    from maapilot.crew import upgrade as up
+    from maapilot.flows._common import rel
+    cur = up.read_operator(g, name)
+    unread = [] if cur["level"] is not None else ["等级"]
+    if cur["skill"] is None and info.get("skills"):
+        unread.append("技能等级")
+    mastery, modules, equipped = None, None, None
+    if cur["elite"] is not None:
+        try:
+            det = opdetail.read_detail(g, name, cur["elite"], _skill_count(info), _game_modules(name))
+            mastery, modules, equipped = det["mastery"], det["modules"], det["equipped"]
+        except Exception as e:                           # noqa: BLE001 - 专精、模组没读成：前面读到的照样算
+            g.save(f"state_op_detail_{name}")
+            unread += ["专精", "模组"]
+            cliutil.log(f"[state op] {name}：专精、模组没读成（{e}）")
+    shot = g.save(f"state_op_{name}")
+    if mastery is not None and any(v is None for v in mastery.values()):
+        unread.append("专精")
+    if modules is not None and any(m.get("level") is None for m in modules):
+        unread.append("模组等级")
+    if cur["elite"] is not None:                         # 现场读到的：森空岛滞后、MAA 识别读不出的项补上（live_box）
+        from maapilot.tools import live_box
+        live_box.record(name, source="state op", elite=cur["elite"], level=cur["level"], skill_level=cur["skill"],
+                        mastery={k: v for k, v in (mastery or {}).items() if v is not None} or None,
+                        modules=modules)
+    return {"name": name, "rarity": info.get("rarity"), "elite": cur["elite"], "level": cur["level"],
+            "skill_level": cur["skill"],
+            "mastery": {str(k): v for k, v in mastery.items()} if mastery is not None else None,
+            "modules": [{k: m[k] for k in ("type", "name", "level", "locked", "equipped")} for m in modules]
+            if modules is not None else None,
+            "equipped": equipped, "at": common.iso(), "shot": rel(shot), "unread": unread}
+
+
+def stale_operators(days: float = STALE_DAYS, limit: int = STALE_MAX) -> list[str]:
+    """进行中的目标里的干员，专精、模组 `days` 天内没在干员页读过的（最久没读的在前），最多 `limit` 名。"""
+    from datetime import timedelta
+    from maapilot.flows import goals as goalsmod
+    from maapilot.tools import live_box
+    names = []
+    for gl in goalsmod.active_goals():
+        obj = gl.get("object") or ""
+        m = re.match(r"\s*干员\s+(\S+)", obj)
+        if m and m.group(1) not in names:
+            names.append(m.group(1))
+    cutoff = common.now() - timedelta(days=days)
+    old = [(live_box.detail_at(n), n) for n in names]
+    old = [(at, n) for at, n in old if at is None or at < cutoff]
+    old.sort(key=lambda x: (x[0] is not None, x[0] or 0))
+    return [n for _, n in old][:limit]
+
+
 def cmd_op(args):
-    """读一名干员的精英化、等级、技能等级（进干员页看，不点任何会花东西的按钮）。"""
-    from maapilot.flows._common import check_operator, operator_name, rel, run_shortcut
-    info = check_operator(args.name)
-    args.name = operator_name(args.name)                 # 繁体名（繁中服）→ 简体名：界面识字也转成简体比
+    """读干员的精英化、等级、技能等级、各技能专精、模组（进干员页看，不点任何会花东西的按钮；模组等级要看升级确认框，
+    看完点 ✗）。可以一次读几名；--stale 读目标里专精、模组好几天没读过的。"""
+    from maapilot.flows._common import check_operator, operator_name, run_shortcut
+    names = list(args.name or [])
+    if args.stale:
+        names += [n for n in stale_operators(args.days, args.max) if n not in names]
+        if not names:
+            return {"operators": [], "skipped": f"目标里的干员 {args.days:g} 天内都读过专精、模组"}
+    if not names:
+        raise CliError("no_operator", "要写干员名，或者加 --stale", exit=BAD_REQUEST)
+    infos = {}
+    for n in names:
+        info = check_operator(n)
+        infos[operator_name(n)] = info                   # 繁体名（繁中服）→ 简体名：界面识字也转成简体比
+    single = len(infos) == 1 and not args.stale
 
     def body(g, pr):
         from maapilot.crew import upgrade as up
-        pr.stage = "进干员页读练度"
-        cur = up.read_operator(g, args.name)
-        shot = g.save(f"state_op_{args.name}")
+        out, failed = [], []
+        for n, info in infos.items():
+            pr.stage = f"进干员页读练度：{n}"
+            try:
+                out.append(_read_one(g, n, info))
+            except Exception as e:                       # noqa: BLE001 - 一名没读成接着读下一名（只读一名时照常报错）
+                if single:
+                    raise
+                g.save(f"state_op_error_{n}")
+                failed.append({"name": n, "error": str(e)})
         try:
             up.leave_list_unfiltered(g)
         except Exception:                                # noqa: BLE001 - 清筛选失败不影响读到的数
             pass
-        if cur["elite"] is not None:                     # 现场读到的：森空岛滞后时补上（live_box）
-            from maapilot.tools import live_box
-            live_box.record(args.name, source="state op", elite=cur["elite"], level=cur["level"],
-                            skill_level=cur["skill"])
-        return {"name": args.name, "rarity": info.get("rarity"), "elite": cur["elite"], "level": cur["level"],
-                "skill_level": cur["skill"], "at": common.iso(), "shot": rel(shot),
-                "unread": ["专精", "模组"] + ([] if cur["level"] is not None else ["等级"])
-                + ([] if cur["skill"] is not None or not info.get("skills") else ["技能等级"])}
+        if single:
+            return out[0]
+        return {"operators": out, "failed": failed}
 
-    return run_shortcut("state op", {"operator": args.name}, f"state_op_error_{args.name}", body)
+    first = next(iter(infos))
+    return run_shortcut("state op", {"operator": first if single else list(infos)},
+                        f"state_op_error_{first}", body)
 
 
 def cmd_show(args):
@@ -488,8 +576,11 @@ def register(sub) -> None:
     p = gs.add_parser("box", help="识别干员练度（MAA OperBox）")
     p.add_argument("--op", nargs="+", metavar="干员", help="只输出这些干员")
     p.set_defaults(func=cmd_box, command="state box")
-    p = gs.add_parser("op", help="进干员页读一名干员的精英化、等级、技能等级（只读，约一分钟）")
-    p.add_argument("name", help="干员名")
+    p = gs.add_parser("op", help="进干员页读干员的精英化、等级、技能等级、专精、模组（只读，一名约一两分钟）")
+    p.add_argument("name", nargs="*", help="干员名（可以写几个）")
+    p.add_argument("--stale", action="store_true", help="再加上目标里专精、模组好几天没读过的干员")
+    p.add_argument("--days", type=float, default=STALE_DAYS, help=f"--stale：几天没读算旧（默认 {STALE_DAYS}）")
+    p.add_argument("--max", type=int, default=STALE_MAX, help=f"--stale：最多读几名（默认 {STALE_MAX}）")
     p.set_defaults(func=cmd_op, command="state op")
     from maapilot.tools import skland_cmd
     skland_cmd.register_state(gs)

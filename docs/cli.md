@@ -499,13 +499,13 @@ token 不出现在任何输出、日志、报错里；Claude Code 里 agent 读�
 |---|---|---|
 | `state depot` | MAA 仓库识别（Depot），自动从首页进仓库 | `private/state/depot.json` |
 | `state box` | MAA 干员识别（OperBox）：精英化、等级、稀有度、潜能 | `private/state/box.json` |
-| `state op <干员>` | 进这名干员的干员页读精英化、等级、技能等级（MaaFramework，只读，约一分钟；不改 `box.json`，记成现场练度，见「goals」）。专精、模组读不了（`unread` 列出没读到的） | `live.json` |
+| `state op <干员>… [--stale]` | 进干员页读精英化、等级、技能等级、各技能专精（技能图标左上角的三个圆）、模组（模组页：MAX / 解锁 / 升级确认框里的"升至 N 级"，只点 ✗）（只读，一名约一两分钟；不改 `box.json`，记成现场练度，作业核对、`calc need` 都用上）。可写几名；`--stale` 加上目标里专精、模组 7 天没读过的（最多 3 名）。`daily.read_details: true` 时日常在识别练度之后自动这样读（没接森空岛时；默认不读）。`unread` 列出没读到的 | `live.json` |
 | `state skland [--op <名>…]` | 从森空岛读（**不碰模拟器、不拿锁**，要先接森空岛，见「skland」）：每名干员的精英化、等级、稀有度、潜能，**加上**技能等级、各技能专精、模组（等级、装没装）；顺手更新理智 | `box.json`（`source: "skland"`）、`sanity.json` |
 | `state sanity` | 接了森空岛就从森空岛读（准、几秒、**不碰模拟器、不拿锁**，`source: "skland"`）；没接或读不到（`skland_error`）才回首页 OCR 右上角的理智（大号的当前值 + 下面的"理智/上限"，`source: "ocr"`）。OCR 读数比上一份快照推出来的（6 分钟 1 点）少 20 以上时带 `suspect: true`、`estimate`（推算值）、`shot`（首页截图）和 `hint`：首页数字上压着图标，真机读错过（130 → 29、114 → 4）；用户自己打过关时读数低也正常，以截图为准 | `private/state/sanity.json` |
 | `state show [depot\|box\|sanity] [--item <名>…] [--op <名>…]` | 读快照，不碰模拟器；不写种类时给三样里有的 | — |
 
 每次读完覆盖快照，`state depot` 并在 `private/log/` 的命令记录里记下和上一份的差（`depot_change`）。`--item` / `--op` 只筛选输出。
-OperBox 读不到技能等级、专精、模组：接了森空岛就用 `state skland`（全都有）；没接时技能等级用 `state op <干员>` 读；专精、模组以用户说的或在游戏里看到的为准，写在目标的"分解与进展"里。
+OperBox 读不到技能等级、专精、模组：接了森空岛就用 `state skland`（全都有）；没接时用 `state op <干员>` 读技能等级、专精、模组。
 `state op` 做不成退出码 1（`shortcut_failed`，带 `stage`、`shot`）。
 识别失败退出码 1（`depot_failed` / `box_failed` / `sanity_failed`，后者 `data.shot` 是截图）。
 程序里 `maapilot.tools.state.read_depot()` / `read_box()` 是不拿锁的版本。

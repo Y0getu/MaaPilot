@@ -113,6 +113,46 @@ def _box_from_skland(r: _Run, env: dict) -> bool:
     return False
 
 
+DETAILS_TIMEOUT_PER_OP_S = 240
+
+
+def _refresh_details(r: _Run, dcfg: dict, env: dict, lk) -> None:
+    """MAA 识别读不出专精、模组：`daily.read_details: true` 时，目标里的干员隔 `daily.details_days`（默认 7）天
+    进干员页读一次（`state op`），一次最多 `daily.details_max`（默认 3）名。默认不读（用户 12-04：要练某名干员时再读，
+    见 skill maapilot-training）；接了森空岛（那里有专精、模组）也不读。
+    没读成只记一条告警，不算日常项失败。"""
+    from maapilot.tools import skland_cmd, state
+    if not dcfg.get("read_details", False) or skland_cmd.configured():
+        return
+    try:
+        names = state.stale_operators(float(dcfg.get("details_days") or state.STALE_DAYS),
+                                      int(dcfg.get("details_max") or state.STALE_MAX))
+    except Exception as e:                              # noqa: BLE001 - 目标文件读不了：这次不读
+        r.event("details_skipped", error=str(e))
+        return
+    if not names:
+        return
+    daily._set_step("box:details")
+    lk.heartbeat(step="box:details")
+    cliutil.log(f"[daily] 读专精、模组：{'、'.join(names)} …")
+    code, env_ = daily.maapilot_call(["state", "op", *names], env,
+                                     timeout_s=DETAILS_TIMEOUT_PER_OP_S * len(names))
+    data = env_.get("data") if isinstance(env_.get("data"), dict) else {}
+    ops = data.get("operators") if "operators" in data else ([data] if data.get("name") else [])
+    done = [o.get("name") for o in ops]
+    failed = [f.get("name") for f in data.get("failed") or []]
+    if code != 0:
+        err = env_.get("error") or {}
+        failed = failed or [n for n in names if n not in done]
+        r.data["alerts"].append(f"读专精、模组没做成（{err.get('message') or err.get('code') or f'退出码 {code}'}）："
+                                f"{'、'.join(failed)}，下次日常再读")
+    elif failed:
+        r.data["alerts"].append(f"读专精、模组有几名没读成：{'、'.join(failed)}，下次日常再读")
+    r.data["details_read"] = done
+    r.event("details", read=done, failed=failed, code=code)
+    r.save()
+
+
 # --- 跑一个日常项 ----------------------------------------------------------------------------------------------------
 
 def _maa_task(r: _Run, cfg: dict, task: str, args: list[str], env: dict, lk,

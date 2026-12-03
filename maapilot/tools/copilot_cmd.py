@@ -92,10 +92,17 @@ def content(plan: dict) -> dict:
 # --- 练度 ------------------------------------------------------------------------------------
 
 def load_box() -> dict | None:
-    """box.json 的 operators（名 → 练度）；没有 → None。"""
+    """box.json 的 operators（名 → 练度），叠上现场练度（`state op` 在干员页读到的技能等级、专精、模组，
+    见 live_box）；没有 box.json → None。"""
     d = common.read_json(paths.STATE / "box.json")
     ops = (d or {}).get("operators") if isinstance(d, dict) else None
-    return ops if isinstance(ops, dict) else None
+    if not isinstance(ops, dict):
+        return None
+    try:
+        from maapilot.tools import live_box
+        return live_box.overlay(ops, d.get("at"))
+    except Exception:                                    # noqa: BLE001 - 现场练度坏了就只用快照
+        return ops
 
 
 def _module_types() -> dict:

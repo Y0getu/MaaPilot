@@ -721,6 +721,52 @@ def test_box_falls_back_to_maa_when_skland_fails(capsys, env):
     assert out["data"]["failed"] == []
 
 
+def _read_details_on():
+    cfg = yaml.safe_load(paths.CONFIG.read_text(encoding="utf-8"))
+    cfg["daily"]["read_details"] = True
+    paths.CONFIG.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+
+
+def test_details_not_read_by_default(capsys, env):
+    """默认不读专精、模组（要练某名干员时由 agent 读）。"""
+    from test_goals_remove import goal, write
+    write(goal("温蒂 技能2专3", "干员 温蒂 → 技能2 专3"))
+    code, out = run(capsys, "daily", "run")
+    assert code == 0, out
+    assert not any(c.startswith("state op") for c in all_cmds(env)) and "details_read" not in out["data"]
+
+
+def test_box_then_reads_details_of_stale_goal_ops(capsys, env):
+    """MAA 识别读不出专精、模组：识别练度之后，目标里好几天没读过的干员进干员页读（state op），刷理智之前。"""
+    from test_goals_remove import goal, write
+    write(goal("温蒂 技能2专3", "干员 温蒂 → 技能2 专3"), goal("水月 精2", "干员 水月 → 精2 1级"))
+    _read_details_on()
+    code, out = run(capsys, "daily", "run")
+    assert code == 0, out
+    cmds = all_cmds(env)
+    assert cmds.index("state box") < cmds.index("state op 温蒂 水月")
+    assert out["data"]["details_read"] == [] and out["data"]["failed"] == []
+
+
+def test_details_failure_is_only_an_alert(capsys, env):
+    from test_goals_remove import goal, write
+    write(goal("温蒂 技能2专3", "干员 温蒂 → 技能2 专3"))
+    _read_details_on()
+    env["behavior"]["fail"] = {"op"}
+    code, out = run(capsys, "daily", "run")
+    assert code == 0, out
+    assert out["data"]["failed"] == [] and any("读专精、模组没做成" in a and "温蒂" in a for a in out["data"]["alerts"])
+
+
+def test_details_not_read_with_skland(capsys, env):
+    from test_goals_remove import goal, write
+    _skland_configured()
+    write(goal("温蒂 技能2专3", "干员 温蒂 → 技能2 专3"))
+    _read_details_on()
+    run(capsys, "daily", "run")
+    assert not any(c.startswith("state op") for c in all_cmds(env))
+
+
 # --- 回首页时关掉的活动签到页 / 月签到 ---------------------------------------------------------------------------------
 
 def test_closed_sign_in_pages_surface_in_report(capsys, env, monkeypatch):

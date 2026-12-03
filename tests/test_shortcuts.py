@@ -7,7 +7,7 @@ import pytest
 from maapilot import cli, paths
 from maapilot.crew import core, lock
 from maapilot.crew import craft as crew_craft
-from maapilot.crew import manufacture, mastery, shop, upgrade
+from maapilot.crew import manufacture, mastery, opdetail, shop, upgrade
 from maapilot.flows import craft as craft_flow
 from maapilot.flows import op
 from maapilot.knowledge import items, recipes
@@ -254,3 +254,56 @@ def test_mastery_misread_costs_is_not_a_shortage(monkeypatch, tmp_path):
     r = mastery.start_mastery(g, "丰川祥子", 2, {}, max_rank=3)
     assert r["status"] == "costs unreadable" and r["short"] is None and r["shot"].endswith(".png")
     assert taps == [mastery.DLG_CANCEL]
+
+
+def _hit(text, box):
+    from maapilot.crew.core import OcrHit
+    return OcrHit(text=text, box=box, score=1.0)
+
+
+class ModulePageGame:
+    """模组页：两页卡片（第一页 X 没满级、Y 锁着；滑一下多出 Δ 满级），︽ 打开的框写着"升至2级"。"""
+    def __init__(self):
+        self.page, self.dialog, self.taps = 0, False, []
+
+    def ocr(self, roi=None, img=None):
+        if self.dialog:
+            return [_hit("确认将某模组升至2级?", (850, 570, 380, 30))]
+        first = [_hit("CRUX", (852, 499, 48, 22)), _hit("SBLY", (900, 206, 52, 25)), _hit("解锁", (905, 255, 50, 25))]
+        return first if self.page == 0 else [_hit("CRUX", (852, 199, 48, 22)), _hit("CRUΔ", (852, 499, 48, 22)),
+                                              _hit("MAX", (855, 545, 45, 21))]
+
+    def find(self, pattern, roi=None, img=None):
+        import re
+        return next((h for h in self.ocr(roi) if re.search(pattern, h.text)), None)
+
+    def tap(self, x, y, delay=0.8):
+        self.taps.append((x, y))
+        if (x, y) == opdetail.UPGRADE_CANCEL:
+            self.dialog = False
+        elif y > 520 and self.page == 0:
+            self.dialog = True
+
+    def swipe(self, x1, y1, x2, y2, **k):
+        self.page = min(self.page + 1, 1) if y2 < y1 else 0      # 往上滑看下面的卡；往下滑回到顶
+
+    def save(self, name):
+        return name
+
+    def back(self, delay=1.2):
+        pass
+
+
+def test_read_module_page_reads_every_card(monkeypatch):
+    monkeypatch.setattr(opdetail.time, "sleep", lambda s: None)
+    g = ModulePageGame()
+    found = opdetail.read_module_page(g, {"type": "Y", "stage": None})
+    assert found == {"X": {"locked": False, "level": 1}, "Y": {"locked": True, "level": 0},
+                     "D": {"locked": False, "level": 3}}
+    assert (1120, 658) not in g.taps and opdetail.UPGRADE_CANCEL in g.taps
+
+
+def test_read_module_page_equipped_stage_needs_no_dialog():
+    g = ModulePageGame()
+    found = opdetail.read_module_page(g, {"type": "X", "stage": 2})
+    assert found["X"] == {"locked": False, "level": 2} and not g.dialog and opdetail.UPGRADE_CANCEL not in g.taps

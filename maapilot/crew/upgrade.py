@@ -88,6 +88,8 @@ def _parse_panel(hits, maxes=None) -> tuple[int | None, int | None]:
             at_max = True
     if at_max and mx is not None:
         cur = mx                                  # the big yellow number OCRs badly (55 -> 65)
+    elif at_max and mx is None and maxes and cur in maxes:
+        mx = cur                                  # 12-04 txwy 精2 90 级：小字 "/90" 整个没读出来；满级时大数字就是上限
     return cur, mx
 
 

@@ -31,22 +31,63 @@ def _snap_mastery(owned: dict, k: int) -> int | None:
     return None if sk is None or sk.get("mastery") is None else int(sk["mastery"])
 
 
-def _behind(owned: dict | None, live: dict) -> list[str]:
-    """快照比现场读数低的项（快照没有这名干员 → 全部）。"""
+def _module_rank(m: dict | None) -> int:
+    """模组的"练到哪了"：没有 / 没解锁 0，解锁了按等级（等级读不到算 1）。"""
+    if not m or m.get("locked"):
+        return 0
+    return int(m.get("level") or 1)
+
+
+def _modules_behind(owned: dict, live: dict) -> str | None:
+    """现场读到的模组比快照高：快照没有模组这一项 → "missing"；快照有、但哪个模组比现场低 → "lower"；否则 None。"""
+    lm = live.get("modules")
+    if lm is None:
+        return None
+    om = owned.get("modules")
+    if om is None:
+        return "missing"
+    by_id = {m.get("id"): m for m in om}
+    if any(_module_rank(m) > _module_rank(by_id.get(m.get("id"))) for m in lm):
+        return "lower"
+    return None
+
+
+def _diff(owned: dict | None, live: dict) -> dict[str, str]:
+    """快照比现场读数低的项 → "missing"（快照里没有这一项：MAA 识别读不出技能、专精、模组）或 "lower"（有、但低）。
+    快照没有这名干员 → 全部 missing。"""
     owned = owned or {}
-    out = []
+    out: dict[str, str] = {}
     if live.get("elite") is not None:
         ce = owned.get("elite")
-        if ce is None or (int(ce), int(owned.get("level") or 1)) < (live["elite"], live.get("level") or 1):
-            out.append("elite")
-    if live.get("skill_level") is not None and (owned.get("skill_level") is None
-                                                or int(owned["skill_level"]) < live["skill_level"]):
-        out.append("skill_level")
+        if ce is None:
+            out["elite"] = "missing"
+        elif (int(ce), int(owned.get("level") or 1)) < (live["elite"], live.get("level") or 1):
+            out["elite"] = "lower"
+    if live.get("skill_level") is not None:
+        if owned.get("skill_level") is None:
+            out["skill_level"] = "missing"
+        elif int(owned["skill_level"]) < live["skill_level"]:
+            out["skill_level"] = "lower"
     for k, m in (live.get("mastery") or {}).items():
         cur = _snap_mastery(owned, int(k))
-        if cur is None or cur < m:
-            out.append(f"mastery{k}")
+        if cur is None:
+            out[f"mastery{k}"] = "missing"
+        elif cur < m:
+            out[f"mastery{k}"] = "lower"
+    mb = _modules_behind(owned, live)
+    if mb:
+        out["modules"] = mb
     return out
+
+
+def _behind(owned: dict | None, live: dict) -> list[str]:
+    """快照比现场读数低的项（快照没有这名干员 → 全部）。"""
+    return list(_diff(owned, live))
+
+
+def _contradicted(owned: dict | None, live: dict) -> list[str]:
+    """快照读到了、却比现场读数低的项（快照本来就读不出的项不算：那不是快照和现场对不上）。"""
+    return [k for k, v in _diff(owned, live).items() if v == "lower"]
 
 
 def _suspect(entry: dict, box_at: str | None) -> bool:
@@ -55,8 +96,11 @@ def _suspect(entry: dict, box_at: str | None) -> bool:
 
 
 def record(name: str, *, source: str, elite: int | None = None, level: int | None = None,
-           skill_level: int | None = None, mastery: dict[int, int] | None = None) -> None:
-    """记一条现场读数（下界）。和已有的按项取高；顺手清掉快照已经追上的条目。写不了不影响命令。"""
+           skill_level: int | None = None, mastery: dict[int, int] | None = None,
+           modules: list[dict] | None = None) -> None:
+    """记一条现场读数（下界）。和已有的按项取高；顺手清掉快照已经追上的条目。写不了不影响命令。
+    modules 是一次完整的读数（干员页的模组页上看到的全部模组，格式同 box.json：{id, name, type, level, equipped,
+    locked}），整个换掉上一次的；同时记下 `detail_at`（专精、模组读到的时间，日常按它挑该重读的干员）。"""
     try:
         from maapilot.tools.calc import raw_box_snapshot
         ops = load()
@@ -67,10 +111,13 @@ def record(name: str, *, source: str, elite: int | None = None, level: int | Non
             e["skill_level"] = skill_level
         m = {str(k): v for k, v in (e.get("mastery") or {}).items()}
         for k, v in (mastery or {}).items():
-            if v > m.get(str(k), -1):
+            if v is not None and v > m.get(str(k), -1):
                 m[str(k)] = v
         if m:
             e["mastery"] = m
+        if modules is not None:
+            e["modules"] = [dict(x) for x in modules]
+            e["detail_at"] = common.iso()
         e.update(at=common.iso(), source=source)
         ops[name] = e
         box, box_at = raw_box_snapshot()
@@ -88,9 +135,10 @@ def overlay(box: dict, box_at: str | None) -> dict:
     """快照 operators + 现场读数（按项取高）。用到了现场读数的干员带 `live: {at, source, parts}`。"""
     out = dict(box)
     for name, live in load().items():
-        if _suspect(live, box_at):
-            continue
         parts = _behind(box.get(name), live)
+        if _suspect(live, box_at):                     # 一天后更晚的快照还比它低的项不再采用；快照读不出的项照用
+            bad = _contradicted(box.get(name), live)
+            parts = [p for p in parts if p not in bad]
         if not parts:
             continue
         o = dict(box.get(name) or {})
@@ -109,9 +157,16 @@ def overlay(box: dict, box_at: str | None) -> dict:
                 sk["mastery"] = m
         if skills:
             o["skills"] = sorted(skills, key=lambda s: s.get("index") or 0)
+        if "modules" in parts:
+            o["modules"] = [dict(x) for x in live["modules"]]
         o["live"] = {"at": live.get("at"), "source": live.get("source"), "parts": parts}
         out[name] = o
     return out
+
+
+def detail_at(name: str):
+    """这名干员的专精、模组上一次在干员页读到的时间（datetime）；没读过 → None。"""
+    return common.parse_iso((load().get(name) or {}).get("detail_at"))
 
 
 def suspects() -> list[dict]:
@@ -120,7 +175,7 @@ def suspects() -> list[dict]:
     box, box_at = raw_box_snapshot()
     out = []
     for name, live in load().items():
-        parts = _behind(box.get(name), live)
+        parts = _contradicted(box.get(name), live)
         if parts and _suspect(live, box_at):
             out.append({"name": name, "at": live.get("at"), "source": live.get("source"), "parts": parts})
     return out

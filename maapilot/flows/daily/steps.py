@@ -14,7 +14,7 @@ from maapilot.flows.daily.base import (BOX, BOX_TIMEOUT_MIN, FARM, UPDATE, _drop
 from maapilot.flows.daily.close import close_run
 from maapilot.flows.daily.farm import farm_timeout, read_sanity_for_farm
 from maapilot.flows.daily.preflight import _game_version, _goals_change, _preflight, goals_snapshot
-from maapilot.flows.daily.tasks import (_annihilation_skip, _box_fresh, _box_from_skland,
+from maapilot.flows.daily.tasks import (_annihilation_skip, _box_fresh, _box_from_skland, _refresh_details,
                                         _depot_snapshot, _guard, _maa_task, depot_change)
 from maapilot.flows import daily          # 测试替换的名字经包取（daily.X），替换才生效
 
@@ -288,6 +288,7 @@ def _steps(r: _Run, op: dict, cfg: dict, tasks: list[str], only: list[str] | Non
             elif not _box_from_skland(r, env):            # 接了森空岛就从那里读（快、不碰模拟器），不行再用 MAA 识别
                 bt = float(dcfg.get("box_timeout_min") or BOX_TIMEOUT_MIN) * 60
                 handoff(_maa_task(r, cfg, BOX, [], env, lk, timeout_s=bt, cli=["state", "box"]))
+            _refresh_details(r, dcfg, env, lk)            # daily.read_details: true 时，目标里的干员隔几天读专精、模组
         if want(FARM):
             active = goalsmod.active_goals()
             r.data["goals_active"] = len(active)
