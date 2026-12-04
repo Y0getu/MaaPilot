@@ -23,9 +23,9 @@ game:
   #   留空（null）= 还没问过，每次都问你；true = 可以直接点同意；false = 每次都问你
   accept_terms: null
 
-# 首页主题（可选）：work 是跑任务时用的主题（MAA 认的是默认的「日间」首页），rest 是做完切回去的主题，名字和游戏里的主题列表一样。
+# 首页主题（可选）：rest 是做完切回去的主题，work 是跑任务前先切的主题（一般不用写：MAA 认不出首页时会自己切成「日间」），名字照游戏里的主题列表写。
 # 写了 work：日常开始时（启动游戏后）切到 work；写了 rest：daily done 收尾时切回 rest。手动切：maapilot game theme <名字>
-# ui_theme: {work: 日间, rest: 大荒}
+# ui_theme: {rest: 大荒}
 
 # 每天定时跑日常的时间（本机时间，24 小时制）。程序不按它定时：agent 按它在你用的 harness 里建会话内定时
 # （Claude Code 的定时、Codex 桌面版的定时任务），到点在会话里叫醒 agent 跑日常；改了要请 agent 重新定好。
