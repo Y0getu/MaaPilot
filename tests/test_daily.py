@@ -1085,3 +1085,96 @@ def test_monthly_buys_count_manual_purchases(capsys, env, monkeypatch):
     craftmod.note_monthly("模组数据块", 3)
     run(capsys, "daily", "run")
     assert craft_cmds(env) == ["craft 模组数据块 --count 1"]
+
+
+# --- 首页主题（ui_theme） ----------------------------------------------------------------------------------------------
+
+def theme_cmds(env):
+    return [" ".join(c["args"]) for c in env["calls"] if c["args"][:2] == ["game", "theme"]]
+
+
+def _ui_theme(**kw):
+    cfg = yaml.safe_load(paths.CONFIG.read_text(encoding="utf-8"))
+    cfg["ui_theme"] = kw
+    paths.CONFIG.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+
+
+def test_no_theme_switch_by_default(capsys, env):
+    run(capsys, "daily", "run")
+    assert theme_cmds(env) == []
+
+
+def test_theme_work_before_tasks(capsys, env):
+    """写了 ui_theme.work：开始前（游戏已在首页才切）、startup 之后各试一次；切成了就不再切。"""
+    _ui_theme(work="日间", rest="大荒")
+    code, out = run(capsys, "daily", "run")
+    assert code == 0, out
+    cmds = theme_cmds(env)
+    assert cmds == ["game theme 日间 --if-home"]      # 假命令说切成了：startup 后不再切
+    first = [" ".join(c["args"][:2]) for c in env["calls"]]
+    assert first.index("game theme") < first.index("maa startup")
+    assert out["data"]["theme_work"] == {"theme": "日间", "changed": False}
+
+
+def test_theme_after_startup_when_game_was_closed(capsys, env, monkeypatch):
+    _ui_theme(work="日间")
+    orig = daily.maapilot_call
+
+    def fake(args, env_, timeout_s=None):
+        if args[:2] == ["game", "theme"] and "--if-home" in args:
+            env["calls"].append({"args": args, "token": None})
+            return 0, {"ok": True, "data": {"theme": "日间", "changed": False, "skipped": "not_home"}, "error": None}
+        return orig(args, env_, timeout_s)
+    monkeypatch.setattr(daily, "maapilot_call", fake)
+    code, out = run(capsys, "daily", "run")
+    assert code == 0, out
+    assert theme_cmds(env) == ["game theme 日间 --if-home", "game theme 日间"]
+    order = [" ".join(c["args"][:2]) for c in env["calls"]]
+    assert order.index("maa startup") < len(order) - 1 - order[::-1].index("game theme")
+
+
+def test_theme_failure_is_only_an_alert(capsys, env, monkeypatch):
+    _ui_theme(work="日间")
+    orig = daily.maapilot_call
+
+    def fake(args, env_, timeout_s=None):
+        if args[:2] == ["game", "theme"]:
+            env["calls"].append({"args": args, "token": None})
+            if "--if-home" in args:
+                return 0, {"ok": True, "data": {"skipped": "not_home"}, "error": None}
+            return 1, {"ok": False, "data": None, "error": {"code": "theme_failed", "message": "找不到「日间」"}}
+        return orig(args, env_, timeout_s)
+    monkeypatch.setattr(daily, "maapilot_call", fake)
+    code, out = run(capsys, "daily", "run")
+    assert code == 0, out
+    assert out["data"]["failed"] == [] and any("首页主题没切成" in a for a in out["data"]["alerts"])
+
+
+def test_daily_done_restores_rest_theme(capsys, env, monkeypatch):
+    _ui_theme(work="日间", rest="大荒")
+    run(capsys, "daily", "run")
+    seen = []
+
+    def fake(args, env_, timeout_s=None):
+        seen.append(args)
+        return 0, {"ok": True, "data": {"theme": "大荒", "changed": True}, "error": None}
+    monkeypatch.setattr(daily, "maapilot_call", fake)
+    out = close(capsys)
+    assert seen == [["game", "theme", "大荒"]]
+    assert out["data"]["theme"] == {"theme": "大荒", "ok": True, "changed": True}
+
+
+def test_daily_done_theme_failure_still_closes(capsys, env, monkeypatch):
+    _ui_theme(rest="大荒")
+    run(capsys, "daily", "run")
+    monkeypatch.setattr(daily, "maapilot_call", lambda a, e, timeout_s=None: (
+        4, {"ok": False, "data": None, "error": {"code": "busy", "message": "模拟器被占用"}}))
+    out = close(capsys)
+    assert out["data"]["closed"] and out["data"]["theme"]["ok"] is False
+    assert daily.open_daily() is None
+
+
+def test_daily_done_without_rest_theme(capsys, env):
+    run(capsys, "daily", "run")
+    out = close(capsys)
+    assert "theme" not in out["data"]

@@ -15,7 +15,7 @@ from maapilot.flows.daily.close import close_run
 from maapilot.flows.daily.farm import farm_timeout, read_sanity_for_farm
 from maapilot.flows.daily.preflight import _game_version, _goals_change, _preflight, goals_snapshot
 from maapilot.flows.daily.tasks import (_annihilation_skip, _box_fresh, _box_from_skland, _monthly_buys,
-                                        _refresh_details, _depot_snapshot, _guard, _maa_task, depot_change)
+                                        _refresh_details, _depot_snapshot, _guard, _maa_task, _theme, depot_change)
 from maapilot.flows import daily          # 测试替换的名字经包取（daily.X），替换才生效
 
 STALE_ALERT = "这次日常开始后超过 {h} 小时 agent 都没有收尾（daily done），下次日常开始时程序自动收尾了"
@@ -260,8 +260,10 @@ def _steps(r: _Run, op: dict, cfg: dict, tasks: list[str], only: list[str] | Non
         return
     try:
         _game_version(r, order)
+        _theme(r, cfg, env, if_home=True)               # ui_theme.work：游戏已经开在首页就先切主题（MAA 认默认主题的首页）
         if "startup" in tasks and want("startup"):      # 先把游戏开到首页：读仓库（对账）要在游戏里
             handoff(_maa_task(r, cfg, "startup", ["startup"], env, lk))
+        _theme(r, cfg, env)                             # 刚启动的游戏：开到首页后再切
         daily._set_step("guard")
         _guard(r, "snapshot", env, "上次对账")
         if not op.get("depot_before"):                  # 这次日常第一份仓库：接着跑的几段都和它比

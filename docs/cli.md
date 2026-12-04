@@ -67,6 +67,7 @@
 | `update apply maapilot\|maa-cli\|maa-core\|maa-resource` | 否（拿锁，换程序） | 放行 |
 | `game version` | 只读（adb 读版本，不拿锁；联网） | 放行 |
 | `game update [--download-only] [--keep]` | 操作（只在安装时拿锁） | 放行 |
+| `game theme [<名字>] [--rest] [--if-home]` | 操作 | 放行 |
 | `reset [--dry-run] [--memory]` | 否 | 放行 |
 | `guard snapshot / check / status` | 只读 | 放行 |
 | `guard allow` | 否 | **询问** |
@@ -462,6 +463,7 @@ token 不出现在任何输出、日志、报错里；Claude Code 里 agent 读�
 |---|---|
 | `game version` | 装着的版本（`adb shell dumpsys package <包名>`）和官网最新版（跟随 `https://ak.hypergryph.com/downloads/android_lastest` 的跳转，只请求 1 个字节，不下载安装包）。只读，**不拿锁** |
 | `game update [--download-only] [--keep]` | 要更新时：下载安装包到 `private/cache/game/`（断点续传，先写 `.part`；已有完整的同名包直接用），**下载不拿锁**（十几分钟，不挡日常）；再拿模拟器锁 `am force-stop` 关游戏、`adb install -r` 覆盖安装（账号数据不丢）、重读版本核对。不启动游戏：第一次启动由 agent `maa startup` 做（资源下载、公告、用户协议弹窗）。`--download-only` 只下载、不拿锁；`--keep` 装完留着安装包（默认装完删掉缓存里的安装包和 `.part`） |
+| `game theme [<名字>] [--rest] [--if-home]` | 切首页主题（日间、大荒……，名字和游戏里的主题列表一样，繁简都行）：首页 → 主界面装扮（助理旁边的换装按钮，或左上角）→ 更换主题 → 在列表里按名字找、点它 → 确认 → 回首页。不写名字用 `config.yaml` 的 `ui_theme.work`（`--rest` 用 `ui_theme.rest`）；`--if-home` 只在游戏正停在首页时切（不在 → `skipped: "not_home"`，什么都不点）。`{theme, changed}`（`changed: false` 是本来就是它）；没切成退出码 1 `theme_failed`，`data.stage` 是卡在哪一步（`decor` 进不了装扮页、`find` 列表里找不到、`select` 点不中、`locked` 还没解锁……），已尽量回到首页 |
 
 ```json
 // game version
@@ -799,7 +801,9 @@ v0.2.0 起只有一种做法：**agent 在场**（用户开着的会话里）。
      `data.maintenance`（`{cid, title, start, end, forced_update}`），退出码 0（agent 告诉用户、想想对目标的影响，再 `daily done` 收尾）；
    - 游戏版本（同 `game version`，结果在 `game_version: {installed, latest, update_needed}`；查不了照跑；B 服不查）。要更新 → 停下交给 agent：退出码 1（`handoff`），
      `handoff = {task: "game_update", error, rest, version}`，`rest` 是全部还没跑的项；agent 按 `maapilot-events` 更新好再 `daily run --only <rest>`。
-3. 先 `startup`（配了的话：读仓库要在游戏里），再 `guard snapshot`（上次对账之后动过会花钱的操作时它改做对账，不过就停下，见「guard」）；
+3. 写了 `ui_theme.work`（首页主题）：游戏已经停在首页就先 `maapilot game theme <work> --if-home`；`startup` 之后还没切成再切一次。
+   切成了记在 `data.theme_work: {theme, changed}`；没切成只告警，照原来的主题接着跑。
+   先 `startup`（配了的话：读仓库要在游戏里），再 `guard snapshot`（上次对账之后动过会花钱的操作时它改做对账，不过就停下，见「guard」）；
    读仓库没成（换日后首页常有弹窗）就再跑一次 `maa startup` 回首页、再读一次，还不成才在汇报里告警、对账以上一次的记录为准。
    这次日常的第一份仓库快照记在"没收尾的日常"里：接着跑的几段结束时都和它比（`depot_change` 是整次日常的）。
 4. 按 `config.yaml` 的 `daily.tasks` 依次跑其余 MAA 日常项（每项是一条 `maapilot maa <项>`，继承锁；`award` 留到最后）。
@@ -870,12 +874,13 @@ v0.2.0 起只有一种做法：**agent 在场**（用户开着的会话里）。
 算出的时限记在这一项的 `timeout`（`{min, basis, sanity, sanity_source, stage_cost, fights, …}`）。超时结束 `maapilot maa` 的整棵进程树（先 TERM 等 15 秒，再 KILL），
 20 秒内 maa 进程还在就由日常结束掉（TERM，不走再 KILL，告警里写明）。子进程的环境里带 `MAAPILOT_LOCK_TOKEN`（继承锁）和 `MAAPILOT_RUN_ID`（命令记录里的 `run_id`）。
 
-`daily done --summary <文字> | --summary-file <文件> [--result 完成|没做成]`（不碰模拟器）：**agent 收尾这次日常**。
+`daily done --summary <文字> | --summary-file <文件> [--result 完成|没做成]`（只有写了 `ui_theme.rest` 时碰模拟器）：**agent 收尾这次日常**。
 `--summary` 和 `--summary-file`（UTF-8）只写一个；总结写给用户看（做了什么、目标进度、花了什么、要用户决定的事），进这次汇报的「目标部分」一节
 （没有目标、只跑了固定日常也照样用它收尾）。`--result` 写成总结最后一行 `结果：…`（原来写了就换掉；汇报里不显示这一行）。
 清掉"没收尾"的记录，重新生成汇报（`open: false`、`closed_at`、`closed_by: "agent"`、`goals_summary: {at, text, by, result}`）。超过 20000 字截掉中间（留开头和最后一行）。
 没有没收尾的日常 → 退出码 2（`not_in_daily`）；`daily run` 还在跑 → 退出码 4（`daily_running`，跑完再收尾）。不看环境变量、不要求继承的锁。
-`{run_id, closed, chars, truncated, report}`。
+`{run_id, closed, chars, truncated, report}`。写了 `ui_theme.rest`：收尾后再 `maapilot game theme <rest>` 把首页主题切回去，
+结果在 `theme: {theme, ok, changed}`（没切成：`ok: false`、`error`、`hint`，收尾照样算数，agent 之后再切）。
 
 `daily status`：`{"running": {run_id, step, started_at, …} | null, "open": {run_id, trigger, started_at, age_h, stale, step?} | null, "last": {run_id, at, ok, status, trigger, open, report} | null}`。
 `open` 是没收尾的日常（`stale`：超过 6 小时；正在跑时带 `step`），`last` 是最近一次汇报。

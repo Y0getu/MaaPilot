@@ -190,6 +190,27 @@ def _monthly_buys(r: _Run, dcfg: dict, env: dict, lk) -> None:
     r.save()
 
 
+THEME_TIMEOUT_S = 180
+
+
+def _theme(r: _Run, cfg: dict, env: dict, *, if_home: bool = False) -> None:
+    """`ui_theme.work`：跑任务前把首页主题切到它（用户 12-04：MAA 认默认的「日间」首页，平时用「大荒」）。
+    if_home：游戏已经停在首页才切（启动前：游戏还没开就什么都不做，startup 之后再切）。没切成只告警，接着跑。"""
+    name = str((cfg.get("ui_theme") or {}).get("work") or "").strip()
+    if not name or r.data.get("theme_work"):
+        return
+    daily._set_step("theme")
+    args = ["game", "theme", name] + (["--if-home"] if if_home else [])
+    code, env_ = daily.maapilot_call(args, env, timeout_s=THEME_TIMEOUT_S)
+    d = env_.get("data") or {}
+    if code == 0 and not d.get("skipped"):
+        r.data["theme_work"] = {"theme": name, "changed": bool(d.get("changed"))}
+    elif code != 0 and not if_home:
+        err = env_.get("error") or {}
+        r.data["alerts"].append(f"首页主题没切成「{name}」（{err.get('message') or f'退出码 {code}'}），照原来的主题接着跑")
+    r.event("theme", theme=name, code=code, skipped=d.get("skipped"))
+
+
 # --- 跑一个日常项 ----------------------------------------------------------------------------------------------------
 
 def _maa_task(r: _Run, cfg: dict, task: str, args: list[str], env: dict, lk,

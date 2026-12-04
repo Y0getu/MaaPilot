@@ -74,5 +74,32 @@ def report_done(summary: str | None, summary_file: str | None, result: str | Non
     if truncated:                                       # 太长：留开头和最后一行
         text = text[:SUMMARY_MAX - 500].rstrip() + "\n……（太长，后面截掉了）\n" + text.splitlines()[-1][-400:]
     out = close_run(str(op["run_id"]), text, by="agent", result=result)
-    return {"run_id": op["run_id"], "closed": True, "chars": len(text), "truncated": truncated,
-            "report": out["report"]}
+    res = {"run_id": op["run_id"], "closed": True, "chars": len(text), "truncated": truncated,
+           "report": out["report"]}
+    theme = restore_theme()
+    if theme is not None:
+        res["theme"] = theme
+    return res
+
+
+THEME_TIMEOUT_S = 180
+
+
+def restore_theme() -> dict | None:
+    """`ui_theme.rest`：收尾后把首页主题切回用户平时用的（用户 12-04：任务用「日间」，做完切回「大荒」）。
+    没写 rest → None；没切成（模拟器被占用、找不到）只写在结果里，收尾照样算数。"""
+    import os
+
+    from maapilot import config
+    try:
+        name = str((config.load().get("ui_theme") or {}).get("rest") or "").strip()
+    except Exception:                                    # noqa: BLE001 - 配置读不了：收尾不受影响
+        return None
+    if not name:
+        return None
+    code, env_ = daily.maapilot_call(["game", "theme", name], dict(os.environ), timeout_s=THEME_TIMEOUT_S)
+    if code == 0:
+        return {"theme": name, "ok": True, "changed": bool((env_.get("data") or {}).get("changed"))}
+    err = env_.get("error") or {}
+    return {"theme": name, "ok": False, "error": err.get("message") or f"退出码 {code}",
+            "hint": f"之后 maapilot game theme {name} 切回去"}

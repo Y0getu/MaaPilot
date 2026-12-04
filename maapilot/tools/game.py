@@ -356,6 +356,31 @@ def cmd_update(args) -> dict:
     return update(download_only=args.download_only, keep=args.keep)
 
 
+@common.logged
+def cmd_theme(args) -> dict:
+    """首页主题切到 args.name（不写名字：按 config.yaml 的 ui_theme，--rest 用 rest、否则用 work）。"""
+    from maapilot.crew import theme as thememod
+    name = args.name
+    if not name:
+        ut = config.load().get("ui_theme") or {}
+        name = str(ut.get("rest" if args.rest else "work") or "").strip()
+        if not name:
+            raise CliError("bad_arguments", "没写主题名，config.yaml 里也没有 ui_theme 的"
+                           + ("rest" if args.rest else "work"), exit=BAD_REQUEST,
+                           hint="maapilot game theme 日间（名字和游戏里的主题列表一样）")
+    with common.device("game theme"):
+        g = common.connect(ocr=True)
+        try:
+            if args.if_home:
+                from maapilot.crew import nav
+                if not nav.is_home(g):
+                    return {"theme": name, "changed": False, "skipped": "not_home"}
+            return thememod.set_theme(g, name)
+        except thememod.ThemeError as e:
+            raise CliError("theme_failed", str(e), exit=FAILED, data={"theme": name, "stage": e.stage},
+                           hint="maapilot screen shot 看停在哪；回首页用 maapilot input home") from None
+
+
 def register(sub) -> None:
     g = sub.add_parser("game", help="游戏客户端：看版本、下载并安装更新（只支持官服）")
     gs = g.add_subparsers(dest="sub", metavar="<子命令>")
@@ -365,3 +390,8 @@ def register(sub) -> None:
     p.add_argument("--download-only", action="store_true", help="只下载，不安装（不拿模拟器锁）")
     p.add_argument("--keep", action="store_true", help="装完留着安装包（默认删掉）")
     p.set_defaults(func=cmd_update, command="game update")
+    p = gs.add_parser("theme", help="切换首页主题（日间、大荒……）：首页 → 主界面装扮 → 更换主题")
+    p.add_argument("name", nargs="?", help="主题名，和游戏里的一样；不写就用 config.yaml 的 ui_theme.work")
+    p.add_argument("--rest", action="store_true", help="不写名字时用 ui_theme.rest（做完任务切回去的那个）")
+    p.add_argument("--if-home", action="store_true", help="游戏正停在首页才切（不在就什么都不做，skipped: not_home）")
+    p.set_defaults(func=cmd_theme, command="game theme")
