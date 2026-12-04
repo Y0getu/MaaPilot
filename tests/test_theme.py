@@ -149,3 +149,51 @@ def test_starts_on_the_decor_page():
     g.page = "decor"
     assert theme.set_theme(g, "日间")["changed"] is True
     assert g.current == "日间" and g.page == "home"
+
+
+# --- MaaCore 自己的 SwitchTheme ---------------------------------------------------------------------------------------
+
+class FakeRun:
+    def __init__(self, tasks=(), extra=(), chain_error=False, error=None, timed_out=False):
+        self.messages = [{"msg": 20001, "details": {"details": {"task": t}}} for t in tasks]
+        self.messages += [{"msg": 20003, "details": {"what": w, "details": d}} for w, d in extra]
+        if chain_error:
+            self.messages.append({"msg": 10000, "details": {}})
+        self.error, self.timed_out, self.log = error, timed_out, "x.log"
+
+    def extra(self, what):
+        return [m["details"]["details"] for m in self.messages if m["msg"] == 20003 and m["details"]["what"] == what]
+
+
+def test_maa_changed():
+    run = FakeRun(["SwitchThemeByNameSelectTheme", "SwitchThemeByNameConfirmTheme", "SwitchThemeByNameReturnAfterChange"])
+    assert theme.maa_result("日間", run) == {"theme": "日間", "changed": True, "by": "maa"}
+
+
+def test_maa_already_set():
+    run = FakeRun(["SwitchThemeByNameSelectTheme", "SwitchThemeByNameCancelTheme"], chain_error=True)
+    assert theme.maa_result("日間", run)["changed"] is False
+
+
+def test_maa_not_found():
+    run = FakeRun(["SwitchThemeByNameCancelTheme"], extra=[("SwitchThemeNotFound", {"theme": "日间"})], chain_error=True)
+    with pytest.raises(theme.ThemeError) as e:
+        theme.maa_result("日间", run)
+    assert e.value.stage == "find"
+
+
+def test_maa_unclear_result_fails():
+    with pytest.raises(theme.ThemeError) as e:
+        theme.maa_result("日間", FakeRun(["SwitchThemeByNameBegin"], chain_error=True))
+    assert e.value.stage == "maa"
+
+
+def test_via_maa_passes_one_name_and_falls_back_when_core_fails(monkeypatch):
+    from maapilot.crew import maacore
+    seen = []
+    monkeypatch.setattr(maacore, "find", lambda: ("6.23.3", None))
+    monkeypatch.setattr(maacore, "run_task", lambda task, params, **kw: seen.append((task, params)) or FakeRun(error="连不上"))
+    assert theme.via_maa("日間") is None
+    assert seen == [("SwitchTheme", {"themes": ["日間"]})]
+    monkeypatch.setattr(maacore, "find", lambda: None)
+    assert theme.via_maa("日間") is None

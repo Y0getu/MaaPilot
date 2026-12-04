@@ -1,5 +1,8 @@
 """首页主题（日间、夜间、大荒……）：首页 → 主界面装扮 → 更换主题 → 在左边的列表里按名字找 → 确认。
 
+先交给 MaaCore 自己的 SwitchTheme 任务（`via_maa`，参数 `{"themes": [名字…]}`，按名字切，12-04 实机 16–35 秒）；
+MaaCore 跑不起来（没装、加载 / 连接失败、超时）时才用下面我们自己按 OCR 点的流程（`set_theme`）。
+
 用户 12-04 要求：跑任务前切到「日间」（MAA 认的是默认主题的首页），做完切回自己用的主题（`config.yaml` 的
 `ui_theme: {work, rest}`）。真机（繁中服）12-04：
 - 进装扮页：日间主题点助理旁边的换装按钮（约 305,404）；大荒主题那个按钮藏起来了，点左上角（约 47,40）才进得去。
@@ -27,6 +30,44 @@ BACK = (45, 40)
 SCROLLS = 8                                # 列表最多往下翻几次
 
 
+MAA_TIMEOUT_S = 240
+
+
+def maa_result(name: str, run) -> dict:
+    """MaaCore SwitchTheme 的结果 → {theme, changed}；没切成 ThemeError。12-04 实机看到的回调：
+    切了：点过 SwitchThemeByNameConfirmTheme，任务链完成；本来就是它：选中后 SwitchThemeByNameCancelTheme，任务链报错（10000）；
+    列表里没有：SubTaskExtraInfo SwitchThemeNotFound。"""
+    from maapilot.crew import maacore
+    tasks = [((m.get("details") or {}).get("details") or {}).get("task") for m in run.messages
+             if m.get("msg") == MSG_SUBTASK_START]
+    if run.extra("SwitchThemeNotFound"):
+        raise ThemeError("find", f"主题列表里找不到「{name}」（名字要和游戏里一样）")
+    if "SwitchThemeByNameConfirmTheme" in tasks:
+        return {"theme": name, "changed": True, "by": "maa"}
+    if "SwitchThemeByNameLockedTheme" in tasks:
+        raise ThemeError("locked", f"「{name}」不能设定（可能还没解锁）")
+    if run.extra("SwitchThemeSkipped") or ("SwitchThemeByNameSelectTheme" in tasks
+                                            and "SwitchThemeByNameCancelTheme" in tasks):
+        return {"theme": name, "changed": False, "by": "maa"}
+    failed = any(m.get("msg") == maacore.MSG_TASKCHAIN_ERROR for m in run.messages)
+    raise ThemeError("maa", f"MAA 换主题没做成（{'任务出错' if failed else '没看到结果'}，经过见 {run.log}）")
+
+
+MSG_SUBTASK_START = 20001
+
+
+def via_maa(name: str) -> dict | None:
+    """用 MaaCore 的 SwitchTheme 切。MaaCore 跑不起来 → None（调用方改用 set_theme）。调用方拿着模拟器锁、configure 过设备。"""
+    from maapilot.crew import maacore
+    if maacore.find() is None:
+        return None
+    # themes 是候选（MaaCore 从里面挑一个，12-04 实机给了 [日間, 日间] 它挑了简体的、台服找不到）：只给一个，照写的原样
+    run = maacore.run_task("SwitchTheme", {"themes": [str(name).strip()]}, label="switch-theme", timeout_s=MAA_TIMEOUT_S)
+    if run.error or run.timed_out:
+        return None
+    return maa_result(str(name).strip(), run)
+
+
 class ThemeError(RuntimeError):
     """没切成：stage 是卡在哪一步。"""
 
@@ -40,7 +81,7 @@ def simplify(name: str) -> str:
     return hant.to_simplified(str(name or "").strip())
 
 
-def _leave(g: Game) -> bool:
+def leave(g: Game) -> bool:
     """退出主题列表、装扮页，回到首页。装扮页上首页是透出来的，nav.is_home 也认得到「终端」（12-04 实机），
     所以先按左上返回直到看不到这两页的标志，再 ensure_home。"""
     for _ in range(4):
@@ -53,7 +94,7 @@ def _leave(g: Game) -> bool:
 
 def _open_decor(g: Game) -> None:
     for xy in ENTRIES:
-        if not _leave(g):
+        if not leave(g):
             raise ThemeError("home", "回不到首页")
         g.tap(*xy, delay=2.0)
         if g.find(r"更换主题", DECOR_ROI):
@@ -111,7 +152,7 @@ def set_theme(g: Game, name: str) -> dict:
             g.swipe(200, 560, 200, 260, duration_ms=800, delay=0.8)
     if hit is None:
         g.save("theme_not_found")
-        _leave(g)
+        leave(g)
         raise ThemeError("find", f"主题列表里找不到「{name}」（没解锁的主题也在列表里，名字要和游戏里一样）")
     for attempt in range(2):                      # 点偏了（列表还在动）就重新认一次再点
         x, y = hit.center
@@ -123,19 +164,19 @@ def set_theme(g: Game, name: str) -> dict:
             break
     if not g.find("^" + re.escape(want) + "$", NAME_ROI):
         g.save("theme_not_selected")
-        _leave(g)
+        leave(g)
         raise ThemeError("select", f"点了「{name}」，左下角显示的不是它")
     changed = g.find(r"已设定", BUTTON_ROI) is None
     if changed:
         if g.find(r"确认", BUTTON_ROI) is None:      # 没解锁的主题：没有「确认」
             g.save("theme_locked")
-            _leave(g)
+            leave(g)
             raise ThemeError("locked", f"「{name}」不能设定（可能还没解锁）")
         g.tap(*CONFIRM, delay=2.0)
         try:
             g.wait(r"更换主题", DECOR_ROI, timeout=8, overlays=False)
         except TimeoutError:
             raise ThemeError("confirm", "点了「确认」没回到装扮页") from None
-    if not _leave(g):
+    if not leave(g):
         raise ThemeError("home", "切完回不到首页")
     return {"theme": name, "changed": changed}

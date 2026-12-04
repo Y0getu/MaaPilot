@@ -463,7 +463,7 @@ token 不出现在任何输出、日志、报错里；Claude Code 里 agent 读�
 |---|---|
 | `game version` | 装着的版本（`adb shell dumpsys package <包名>`）和官网最新版（跟随 `https://ak.hypergryph.com/downloads/android_lastest` 的跳转，只请求 1 个字节，不下载安装包）。只读，**不拿锁** |
 | `game update [--download-only] [--keep]` | 要更新时：下载安装包到 `private/cache/game/`（断点续传，先写 `.part`；已有完整的同名包直接用），**下载不拿锁**（十几分钟，不挡日常）；再拿模拟器锁 `am force-stop` 关游戏、`adb install -r` 覆盖安装（账号数据不丢）、重读版本核对。不启动游戏：第一次启动由 agent `maa startup` 做（资源下载、公告、用户协议弹窗）。`--download-only` 只下载、不拿锁；`--keep` 装完留着安装包（默认装完删掉缓存里的安装包和 `.part`） |
-| `game theme [<名字>] [--rest] [--if-home]` | 切首页主题（日间、大荒……，名字和游戏里的主题列表一样，繁简都行）：首页 → 主界面装扮（助理旁边的换装按钮，或左上角）→ 更换主题 → 在列表里按名字找、点它 → 确认 → 回首页。不写名字用 `config.yaml` 的 `ui_theme.work`（`--rest` 用 `ui_theme.rest`）；`--if-home` 只在游戏正停在首页时切（不在 → `skipped: "not_home"`，什么都不点）。`{theme, changed}`（`changed: false` 是本来就是它）；没切成退出码 1 `theme_failed`，`data.stage` 是卡在哪一步（`decor` 进不了装扮页、`find` 列表里找不到、`select` 点不中、`locked` 还没解锁……），已尽量回到首页 |
+| `game theme [<名字>] [--rest] [--if-home]` | 切首页主题（日间、大荒……，名字照游戏里主题列表上写的，繁中服写繁体）：交给 MaaCore 自己的 `SwitchTheme` 任务（`{"themes": [名字]}`，按名字切）；MaaCore 跑不起来（没装、加载 / 连接失败、超时）才用 MaaPilot 自己按 OCR 点的流程（首页 → 主界面装扮 → 更换主题 → 列表里按名字找 → 确认 → 回首页）。不写名字用 `config.yaml` 的 `ui_theme.work`（`--rest` 用 `ui_theme.rest`）；`--if-home` 只在游戏正停在首页时切（不在 → `skipped: "not_home"`，什么都不点）。`{theme, changed, by: maa|maapilot, home?}`（`changed: false` 是本来就是它）；没切成退出码 1 `theme_failed`，`data.stage` 是卡在哪一步（`find` 列表里找不到、`locked` 还没解锁、`maa` MAA 没给出结果；自己的流程还有 `decor` 进不了装扮页、`select` 点不中……），已尽量回到首页 |
 
 ```json
 // game version

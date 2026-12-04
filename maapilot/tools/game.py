@@ -375,8 +375,16 @@ def cmd_theme(args) -> dict:
                 from maapilot.crew import nav
                 if not nav.is_home(g):
                     return {"theme": name, "changed": False, "skipped": "not_home"}
-            return thememod.set_theme(g, name)
+            out = thememod.via_maa(name)                 # MAA 自己的换主题；跑不起来才用我们自己的
+            if out is None:
+                return {**thememod.set_theme(g, name), "by": "maapilot"}
+            out["home"] = thememod.leave(g)
+            return out
         except thememod.ThemeError as e:
+            try:
+                thememod.leave(g)
+            except Exception:                            # noqa: BLE001 - 回首页是尽力而为
+                pass
             raise CliError("theme_failed", str(e), exit=FAILED, data={"theme": name, "stage": e.stage},
                            hint="maapilot screen shot 看停在哪；回首页用 maapilot input home") from None
 
